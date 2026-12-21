@@ -56,6 +56,31 @@ def test_core_hook_preserves_previous_addon_changes(monkeypatch):
     assert editor.on_editor_did_unfocus_field(False, None, 0) is False
 
 
+def test_book_click_updates_all_open_editors(monkeypatch):
+    first, second, closed = Mock(), Mock(), Mock(web=None)
+    monkeypatch.setattr(editor, "_editors", {first, second, closed})
+    sync = Mock()
+    monkeypatch.setattr(editor, "_sync_button_state", sync)
+    monkeypatch.setattr(editor, "tooltip", Mock())
+    manager = Mock()
+    monkeypatch.setattr(editor, "mw", types.SimpleNamespace(addonManager=manager))
+    manager.getConfig.return_value = {"overwrite_existing": False}
+    editor._on_toggle_clicked(first)
+    manager.writeConfig.assert_called_once_with("routing_core", {
+        "auto_generate": False, "overwrite_existing": False,
+    })
+    assert {call.args[0] for call in sync.call_args_list} == {first, second}
+
+
+def test_closed_editor_cannot_block_other_toolbar_updates(monkeypatch):
+    closed, live = Mock(note=None), Mock(note=None)
+    closed.web.eval.side_effect = RuntimeError("window closed")
+    monkeypatch.setattr(editor, "_editors", [closed, live])
+    monkeypatch.setattr(editor, "_cfg", lambda: {})
+    editor.refresh_buttons()
+    live.web.eval.assert_called_once()
+
+
 def test_only_matching_curated_presets_are_available():
     assert list(profiles.available_profiles("Unknown")) == ["whole_entry", "formatted", "compact"]
     assert list(profiles.available_profiles("现代汉语规范词典")) == ["xiandai_hanyu_sample", "whole_entry", "formatted", "compact"]

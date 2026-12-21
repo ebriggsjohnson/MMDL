@@ -20,6 +20,21 @@ from PyQt6.QtTest import QTest
 PACKAGE = "123456789"
 
 
+def check_book(web, enabled):
+    result = []
+    web.evalWithCallback("""
+        (() => {
+            const b = document.getElementById('mmdl_toggle');
+            const slash = b.querySelector('.mmdl-slash');
+            return [!!b.getClientRects().length, b.classList.contains('active'),
+                    b.getAttribute('aria-pressed'), getComputedStyle(slash).display !== 'none',
+                    b.title.includes('resume'), b.title.includes('all note types')];
+        })()
+    """, result.append)
+    yield 300
+    assert result == [[True, enabled, str(enabled).lower(), not enabled, not enabled, True]], result
+
+
 def check(mw, base):
     yield 2300
     assert Path(mw.pm.base).samefile(base) and mw.col.note_count() == 0
@@ -59,6 +74,25 @@ def check(mw, base):
     add.editor.loadNote(focusTo=0)
     yield 600
     assert web.focusProxy().hasFocus(), "Test editor could not acquire focus"
+    yield from check_book(web, True)
+    toggle = "document.getElementById('mmdl_toggle').click()"
+    web.eval(toggle)
+    yield 400
+    yield from check_book(web, False)
+    assert not gui.SettingsDialog(mw)._cb_auto.isChecked()
+    web.eval("document.execCommand('insertText',false,'temps')")
+    yield 400
+    QTest.keyClick(web.focusProxy(), Qt.Key.Key_Tab)
+    yield 800
+    assert add.editor.note["Front"] == "temps" and not add.editor.note["Back"]
+    web.eval(toggle)
+    yield 400
+    yield from check_book(web, True)
+    assert gui.SettingsDialog(mw)._cb_auto.isChecked()
+    print("Book button, paused Tab, saved setting and resume passed")
+    add.editor.note["Front"] = ""
+    add.editor.loadNote(focusTo=0)
+    yield 600
     web.eval("document.execCommand('insertText',false,'temps')")
     yield 400
     QTest.keyClick(web.focusProxy(), Qt.Key.Key_Tab)
@@ -75,6 +109,18 @@ def check(mw, base):
     mw.col.remove_notes([prior.id])
     add.add_current_note()
     yield 1100
+    # The same toolbar is reused when switching to an unconfigured note type.
+    add.editor.set_note(mw.col.new_note(mw.col.models.by_name("Cloze")))
+    yield 600
+    visible = []
+    web.evalWithCallback("!!document.getElementById('mmdl_toggle').getClientRects().length",
+                         visible.append)
+    yield 300
+    assert visible == [False], visible
+    add.editor.set_note(mw.col.new_note(mw.col.models.by_name("Basic")))
+    yield 600
+    yield from check_book(web, True)
+    print("Book hidden on unconnected note type and restored on Basic")
     add.close()
     yield 500
     assert mw.col.note_count() == 1
@@ -92,6 +138,10 @@ def check(mw, base):
 
     mw.moveToState("deckBrowser")
     yield 800
+    # Pausing the editor must not turn off an explicit Fill Deck request.
+    settings = gui.SettingsDialog(mw)
+    settings._cb_auto.setChecked(False)
+    settings._save()
     model = mw.col.models.by_name("Basic")
     saved = {}
     for name, word in [("Demo_", "eau"), ("Demo_::Child", "arbre"), ("Demo1", "fromage")]:

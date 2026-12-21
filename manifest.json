@@ -1,6 +1,6 @@
 {
   "package": "mmdl",
-  "name": "MMDL — macOS Multilingual Dictionary Lookup",
+  "name": "Auto-Fill Definitions with macOS Dictionary (MMDL)",
   "min_point_version": 260904,
   "conflicts": []
 }

@@ -2,7 +2,7 @@
 
 Use **MMDL → Settings** to configure dictionaries and connections.
 
-- `auto_generate`: the **典** toolbar switch.
+- `auto_generate` controls automatic fill for all note types. The editor’s book button changes this same setting. A crossed-out book means paused. **Fill Deck** works either way.
 - `overwrite_existing`: allow automatic fill to replace text.
 - `dictionaries`: which dictionary sources are enabled.
 - `last_note_type` stores the note type ID selected when Settings was saved.

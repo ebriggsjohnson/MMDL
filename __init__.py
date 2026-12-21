@@ -34,9 +34,11 @@ def _on_fill_deck():
 
 
 def _on_settings():
+    from .editor import refresh_buttons
     from .gui import SettingsDialog
     dialog = SettingsDialog(mw)
-    dialog.exec()
+    if dialog.exec():
+        refresh_buttons()
 
 
 def _on_list_dictionaries():

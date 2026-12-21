@@ -10,7 +10,7 @@ Say I’m making French flashcards. I type `vélo` on the front, hit **Tab**, an
 
 ## Setup
 
-You’ll need **Anki Desktop on a Mac**. This walkthrough was tested with **Anki 26.09.4**. MMDL uses dictionaries you’ve downloaded on that Mac. Once you have one, lookups work offline.
+You’ll need **Anki Desktop 26.09.4 or later on a Mac**. I tested this walkthrough with 26.09.4. Once you download a dictionary, lookups work offline.
 
 ### Get a dictionary
 
@@ -22,7 +22,7 @@ You’ll need **Anki Desktop on a Mac**. This walkthrough was tested with **Anki
 
 If you already see **MMDL** in Anki’s menu bar, skip this part.
 
-1. Search [AnkiWeb’s add-ons](https://ankiweb.net/shared/addons) for `MMDL`. Open the listing and copy the add-on code. If you can’t find the listing, follow the [local build and install instructions](README.md#building-locally), then skip to setup below.
+1. Search [AnkiWeb’s add-ons](https://ankiweb.net/shared/addons) for `MMDL`. Open the listing and copy the add-on code. If you can’t find the listing, follow the [local build and install instructions](RELEASE.md#building-locally), then skip to setup below.
 2. In Anki, choose **Tools → Add-ons → Get Add-ons**, paste the code, and click **OK**.
 3. Quit Anki completely with **⌘ Q** and reopen it. You should see **MMDL** in the menu bar.
 
@@ -55,7 +55,11 @@ Your answer should look something like the [first screenshot](#your-first-card-w
 
 MMDL leaves existing answers alone so you don’t lose your edits. To redo one answer, clear **Back**, click in **Front**, and hit **Tab** again. Now you should get “dog.”
 
-Click **典** at the right end of the editor toolbar to pause automatic fill. Click it again to turn it back on.
+### Pause automatic fill
+
+Want to write a few answers yourself? Click the **book icon** on the editor toolbar. A slash through the book means automatic fill is paused. Click again to resume.
+
+This changes **Automatically fill definitions** in Settings for **all note types** and stays that way after a restart. The book only appears on note types with a connection. You can still run **Fill Deck…** while paused.
 
 ## Change the answer format
 
@@ -77,6 +81,14 @@ If you check both parts in one connection, they’ll both go into the same field
 
 When you’re done editing, click **Done**, then **Save** in Settings. Changing the format or removing a connection won’t change answers you’ve already saved.
 
+### Dictionary-specific options
+
+- **现代汉语规范词典** lets you select pinyin, definitions, examples and usage notes separately. Its preset tries simplified Chinese first, then the original spelling if needed.
+- **Oxford English–Chinese and Crown Japanese–Chinese** offer **Translation readings** and **Example readings** for Chinese translations in **Dictionary fields (experimental)**. Select the translated text too if you want both. For a Chinese headword, use **Pronunciation**. Crown also offers English glosses where available.
+- **New Oxford American Dictionary** offers **Pronunciation only (respelling)**. If MMDL can’t match the pronunciation confidently, it leaves the field alone.
+
+Available fields depend on the dictionary version and entry. A linked entry (→) can cover a different meaning. Check a few examples in Preview before filling a deck.
+
 ## Fill an existing deck
 
 Already have a list of French words with half the backs blank? You can fill them in one go.
@@ -95,7 +107,7 @@ If you have a French-to-English card and an English-to-French card made from the
 
 **My dictionary isn’t listed.** Check **MMDL → Show Available Dictionaries**. If it’s missing there, check the download in Dictionary. If it’s listed, open **Settings → Manage Dictionaries…**, check it, click **Done**, then **Save**. You can also pick **Choose dictionary directly…** under **Learning** when adding a connection.
 
-**Preview works, but Tab does nothing.** Check the note type in the Add window, the **典** toggle, and whether the answer field is empty. Even an image counts as content. Try a fresh note with the same word you used in Preview.
+**Preview works, but Tab does nothing.** Check the note type in the Add window. If the book is crossed out, click it to resume. If it’s missing, check that the note type has a saved connection. Make sure the answer field is empty. Even an image counts as content. Try a fresh note with the same word you used in Preview.
 
 **It’s giving me the wrong language.** I tried German `bin` and got the English noun. A bilingual dictionary can have two entries spelled exactly the same way. If **Dictionary fields (experimental)** is available, try choosing the direction there.
 

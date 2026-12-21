@@ -1,5 +1,6 @@
-"""Anki editor hooks for automatic fill, the 典 toggle and duplicate display."""
+"""Anki editor hooks for automatic fill, the book button and duplicate display."""
 
+import json
 import logging
 import weakref
 
@@ -65,26 +66,62 @@ def on_editor_did_unfocus_field(changed_by_user: bool, note, current_field_idx: 
 
 
 _BUTTON_ID = "mmdl_toggle"
+_editors: "weakref.WeakSet" = weakref.WeakSet()
+
+# Use the toolbar's own text color in both light and dark themes.
+_BOOK = """<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"
+    style="display:block;pointer-events:none" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 6Q7 3 2 4.5V19Q7 17.5 12 20.5Q17 17.5 22 19V4.5Q17 3 12 6V20.5"/>
+    <path class="mmdl-slash" d="M2 2L22 22" stroke-width="2.6" display="none"/>
+</svg>"""
 
 
 def _on_toggle_clicked(editor):
     new_state = not is_auto_enabled()
     set_auto_enabled(new_state)
-    tooltip(f"MMDL auto-fill: {'ON' if new_state else 'OFF'}", period=1200)
-    _sync_button_state(editor)
+    refresh_buttons()
+    state = "on" if new_state else "paused"
+    tooltip(f"Dictionary auto-fill {state} for all note types.", period=1600)
+
+
+def refresh_buttons():
+    """One saved switch controls every open editor, including Browse."""
+    for editor in list(_editors):
+        if getattr(editor, "web", None) is not None:
+            _sync_button_state(editor)
 
 
 def _sync_button_state(editor):
-    """Match the toolbar button's highlight to the current auto-gen state."""
-    state = "true" if is_auto_enabled() else "false"
+    # A window can close while another editor is changing the switch.
+    try:
+        _update_book(editor)
+    except RuntimeError:
+        _logger.debug("Editor closed during toolbar update", exc_info=True)
+
+
+def _update_book(editor):
+    config = _cfg()
+    model = editor.note.note_type() if editor.note is not None else None
+    visible = bool(model and connections_for(config, model["name"]))
+    enabled = bool(config.get("auto_generate", True))
+    # Anki's built-in toggle tracks clicks per editor. Drive the active class
+    # from the shared setting instead, including changes made in Settings.
     editor.web.eval(
         f"""
-        setTimeout(function() {{
+        (() => {{
             const btn = document.getElementById('{_BUTTON_ID}');
             if (!btn) return;
-            btn.classList.toggle('highlighted', {state});
-            btn.setAttribute('aria-pressed', '{state}');
-        }}, 50);
+            const enabled = {json.dumps(enabled)};
+            btn.style.display = {json.dumps(visible)} ? '' : 'none';
+            btn.classList.toggle('active', enabled);
+            btn.setAttribute('aria-pressed', String(enabled));
+            btn.setAttribute('aria-label', 'Dictionary auto-fill for all note types');
+            btn.title = enabled
+                ? 'Dictionary auto-fill is on. Click to pause for all note types.'
+                : 'Dictionary auto-fill is paused. Click to resume for all note types.';
+            btn.querySelector('.mmdl-slash').setAttribute('display', enabled ? 'none' : 'inline');
+        }})();
         """
     )
 
@@ -94,10 +131,10 @@ def on_editor_did_init_buttons(buttons, editor):
         icon=None,
         cmd=_BUTTON_ID,
         func=_on_toggle_clicked,
-        tip="MMDL auto-fill (toggle)",
-        label="典",
+        tip="Dictionary auto-fill for all note types",
+        label=_BOOK,
         id=_BUTTON_ID,
-        toggleable=True,
+        toggleable=False,
         disables=False,
     )
     buttons.append(btn)
@@ -115,7 +152,6 @@ def on_editor_did_init_buttons(buttons, editor):
 # the last editor event so the border always reflects the current note.
 
 _RECHECK_DELAY_MS = 400
-_editors: "weakref.WeakSet" = weakref.WeakSet()
 _timers: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
@@ -163,10 +199,7 @@ def on_unfocus_recheck(changed, note, current_field_idx):
 
 
 def on_editor_did_load_note(editor):
-    try:
-        _sync_button_state(editor)
-    except Exception:
-        _logger.exception("failed to sync button state")
+    _sync_button_state(editor)
     _schedule_recheck(editor)
 
 
