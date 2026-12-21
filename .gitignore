@@ -1,0 +1,9 @@
+# Anki writes this when the add-on is live-linked
+meta.json
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+
+# Local dictionary captures and reports
+/datasets/

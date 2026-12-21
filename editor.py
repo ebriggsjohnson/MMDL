@@ -1,158 +1,68 @@
-"""
-Editor integration — auto-fill definition fields when the user types a word.
-
-The central idea is a *connection*: one saved instruction that says
-"when the word field changes, look it up in this dictionary (parsed with
-this profile) and write these parts into that field". A note type can have
-any number of connections. They're created in Settings and stored in the
-add-on config under "note_types".
-
-Flow:
-- User types a word in a note field and tabs/clicks away
-- Anki fires the editor_did_unfocus_field hook (we registered for it below)
-- Every connection whose *input field* is the one just left gets run:
-  the word is looked up and the connection's *output field* is filled
-- Fields are only filled if empty (unless overwrite_existing is set), so
-  user edits are never clobbered
-
-Also adds a 典 toggle button to the editor toolbar to turn auto-fill on/off.
-
-"""
+"""Anki editor hooks for automatic fill, the 典 toggle and duplicate display."""
 
 import logging
-from html import unescape
-import os
-import re
-from typing import List, Dict
+import weakref
 
-from aqt import mw, gui_hooks
+from aqt import gui_hooks, mw
 from aqt.utils import tooltip
 
+from .fill import connections_for, fill_connection
 
 _logger = logging.getLogger("mmdl")
+# AnkiWeb installs add-ons in numbered folders. Use the actual package name.
+_ADDON = __name__.split(".")[0]
 
-
-# ------------------------------------------------------------------ #
-#  Config                                                              #
-# ------------------------------------------------------------------ #
 
 def _cfg() -> dict:
-    """Return the merged add-on config (Anki defaults from config.json)."""
-    addon = __name__.split(".")[0]
-    cfg = mw.addonManager.getConfig(addon)
-    if cfg is None:
-        # Fallback when getConfig can't locate the add-on (e.g. non-standard layout)
-        import json
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        except Exception:
-            cfg = {}
-    return cfg
-
-
-def _save_cfg(cfg: dict):
-    mw.addonManager.writeConfig(__name__.split(".")[0], cfg)
+    """Anki merges config.json with the user's saved settings."""
+    return mw.addonManager.getConfig(_ADDON) or {}
 
 
 def is_auto_enabled() -> bool:
     return bool(_cfg().get("auto_generate", True))
 
 
-def set_auto_enabled(v: bool):
-    cfg = _cfg()
-    cfg["auto_generate"] = bool(v)
-    _save_cfg(cfg)
+def set_auto_enabled(enabled: bool):
+    config = _cfg()
+    config["auto_generate"] = bool(enabled)
+    mw.addonManager.writeConfig(_ADDON, config)
 
-
-# ------------------------------------------------------------------ #
-#  Field resolution                                                    #
-# ------------------------------------------------------------------ #
-
-def _get_connections(model_name: str) -> List[Dict]:
-    """Only explicitly configured routes can write to a note."""
-    return _cfg().get("note_types", {}).get(model_name, {}).get("connections", [])
-
-
-# ------------------------------------------------------------------ #
-#  Lookup + fill                                                       #
-# ------------------------------------------------------------------ #
-
-def _lookup_and_fill(note, word: str, connections: List[Dict], field_names: List[str]) -> bool:
-    """Run each triggered connection and fill the target fields."""
-    cfg = _cfg()
-    overwrite = bool(cfg.get("overwrite_existing", False))
-
-    try:
-        from . import _get_macos_dict
-        from .lookup import run_connection
-    except Exception:
-        _logger.exception("import error during lookup")
-        return False
-
-    macos_dict = _get_macos_dict()
-    changed = False
-
-    for conn in connections:
-        output_field = conn.get("output_field")
-        if output_field == conn.get("input_field"):
-            continue
-        if not output_field or output_field not in field_names:
-            continue
-        idx = field_names.index(output_field)
-        if idx >= len(note.fields):
-            continue
-        if not overwrite and note.fields[idx].strip():
-            continue
-        try:
-            html = run_connection(conn, word, macos_dict, cfg)
-            if html:
-                note.fields[idx] = html
-                changed = True
-        except Exception:
-            _logger.exception("lookup failed for %r in %s", word, conn.get("dict_name"))
-
-    return changed
-
-
-# ------------------------------------------------------------------ #
-#  Hooks                                                               #
-# ------------------------------------------------------------------ #
 
 def on_editor_did_unfocus_field(changed_by_user: bool, note, current_field_idx: int) -> bool:
-    """Editor hook: when a field loses focus, auto-fill via configured connections."""
-    if not is_auto_enabled():
+    """Run connections for the field the user just left."""
+    config = _cfg()
+    if not config.get("auto_generate", True):
         return changed_by_user
 
-    try:
-        model = note.note_type() if hasattr(note, "note_type") else note.model()
-    except Exception:
-        _logger.exception("could not get note model")
-        return changed_by_user
-    if not model:
+    model = note.note_type()
+    if not model or not 0 <= current_field_idx < len(model["flds"]):
         return changed_by_user
 
-    field_names = [f["name"] for f in model["flds"]]
-    if current_field_idx < 0 or current_field_idx >= len(field_names):
-        return changed_by_user
-
-    current_field_name = field_names[current_field_idx]
-    connections = _get_connections(model["name"])
-    triggered = [c for c in connections if c.get("input_field") == current_field_name]
+    field = model["flds"][current_field_idx]["name"]
+    connections = connections_for(config, model["name"])
+    triggered = [c for c in connections if c.get("input_field") == field]
     if not triggered:
         return changed_by_user
 
-    word = unescape(re.sub(r"<[^>]+>", "", note.fields[current_field_idx])).strip()
-    if not word:
-        return changed_by_user
+    from . import _get_macos_dict
+    from .structured_lookup import Pending
 
-    return _lookup_and_fill(note, word, triggered, field_names) or changed_by_user
+    backend = _get_macos_dict()
+    overwrite = config.get("overwrite_existing", False)
+    # Anki passes along the previous hook's result. Preserve it and still run
+    # every connection, even after an earlier one has filled an answer.
+    changed = changed_by_user
+    for connection in triggered:
+        try:
+            if fill_connection(note, connection, backend, config, overwrite=overwrite):
+                changed = True
+        except Pending:
+            tooltip("Preparing the dictionary. Leave the word field again in a moment.")
+        except Exception:
+            # Keep one failing dictionary from disabling the other connections.
+            _logger.exception("Lookup failed in %s", connection.get("dict_name"))
+    return changed
 
-
-# ------------------------------------------------------------------ #
-#  Toolbar button: 典                                                  #
-# ------------------------------------------------------------------ #
 
 _BUTTON_ID = "mmdl_toggle"
 
@@ -193,18 +103,100 @@ def on_editor_did_init_buttons(buttons, editor):
     buttons.append(btn)
 
 
+# ------------------------------------------------------------------ #
+#  Duplicate-border fix                                                #
+# ------------------------------------------------------------------ #
+#
+# Anki checks for duplicates in the background after each keystroke, blur
+# and note reload. When add-ons (MMDL, Chinese Support) fill fields on blur,
+# the editor reloads the note, and several checks are in flight at once.
+# Whichever result lands last wins, and a stale "not a duplicate" result can
+# clear the red border. We add one final, synchronous check shortly after
+# the last editor event so the border always reflects the current note.
+
+_RECHECK_DELAY_MS = 400
+_editors: "weakref.WeakSet" = weakref.WeakSet()
+_timers: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def _final_duplicate_check(editor_ref):
+    editor = editor_ref()
+    if editor is None or not getattr(editor, "note", None):
+        return
+    try:
+        result = editor.note.fields_check()
+        editor._update_duplicate_display(result)
+    except Exception:
+        _logger.debug("final duplicate check skipped", exc_info=True)
+
+
+def _schedule_recheck(editor):
+    from aqt.qt import QTimer
+
+    timer = _timers.get(editor)
+    if timer is None:
+        timer = QTimer()
+        timer.setSingleShot(True)
+        ref = weakref.ref(editor)
+        timer.timeout.connect(lambda: _final_duplicate_check(ref))
+        _timers[editor] = timer
+    timer.start(_RECHECK_DELAY_MS)  # restarts the countdown (debounce)
+
+
+def _schedule_for_note(note):
+    for editor in list(_editors):
+        if getattr(editor, "note", None) is note:
+            _schedule_recheck(editor)
+
+
+def on_editor_did_init(editor):
+    _editors.add(editor)
+
+
+def on_typing_timer(note):
+    _schedule_for_note(note)
+
+
+def on_unfocus_recheck(changed, note, current_field_idx):
+    _schedule_for_note(note)
+    return changed
+
+
 def on_editor_did_load_note(editor):
     try:
         _sync_button_state(editor)
     except Exception:
         _logger.exception("failed to sync button state")
+    _schedule_recheck(editor)
 
 
 # ------------------------------------------------------------------ #
 #  Registration                                                        #
 # ------------------------------------------------------------------ #
 
+def _prepare_fields(*args):
+    from . import _get_macos_dict
+    from .structured_lookup import INDEX_CACHE_SIZE, prepare
+    config = _cfg()
+    names = {
+        connection["dict_name"]
+        for model in config.get("note_types", {})
+        for connection in connections_for(config, model)
+        if connection.get("profile") == "structured" and connection.get("dict_name")
+    }
+    # Warming more sources than the index cache holds would evict the first ones.
+    for name in sorted(names)[:INDEX_CACHE_SIZE]:
+        try:
+            prepare(_get_macos_dict(), name)
+        except Exception:
+            _logger.warning("Could not prepare dictionary %s", name, exc_info=True)
+
+
 def register_hooks():
+    gui_hooks.profile_did_open.append(_prepare_fields)
+    gui_hooks.editor_did_init.append(on_editor_did_init)
     gui_hooks.editor_did_unfocus_field.append(on_editor_did_unfocus_field)
+    gui_hooks.editor_did_unfocus_field.append(on_unfocus_recheck)
+    gui_hooks.editor_did_fire_typing_timer.append(on_typing_timer)
     gui_hooks.editor_did_init_buttons.append(on_editor_did_init_buttons)
     gui_hooks.editor_did_load_note.append(on_editor_did_load_note)

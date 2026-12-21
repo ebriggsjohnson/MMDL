@@ -15,6 +15,16 @@ PACKS = {
         "parts": ["pos", "definitions", "examples"],
         "samples": "tests/fixtures/xiandai_hanyu.json",
     },
+    "noad": {
+        "name": "New Oxford American Dictionary",
+        "dictionary_names": ["New Oxford American Dictionary"],
+        "language": "English",
+        "script": "",
+        "profile": "whole_entry",
+        "optional_profiles": ["noad_respelling"],
+        "parts": ["definitions"],
+        "samples": "tests/fixtures/noad.json",
+    },
     "whole_entry": {
         "name": "Whole entry",
         "dictionary_names": [],
@@ -32,3 +42,10 @@ def pack_for_dictionary(name: str) -> dict:
         if name in pack["dictionary_names"]:
             return pack
     return PACKS["whole_entry"]
+
+
+def recommended_sources(names):
+    """Prefer a curated pack, then general dictionaries with verified sample coverage."""
+    general = {"New Oxford American Dictionary", "牛津粵英雙語詞典", "譯典通英漢雙向字典"}
+    return sorted(names, key=lambda name: (pack_for_dictionary(name)["profile"] == "whole_entry",
+                                           name not in general, name.casefold()))

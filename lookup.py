@@ -1,51 +1,34 @@
-"""
-Shared lookup helpers — used by editor.py and gui.py.
+"""Choose a dictionary and return HTML. Only fill.py decides whether to write it."""
 
-Each function takes a word + an initialized backend client + the set of
-parts to render, and returns an HTML string (empty if nothing was found).
-
-Script conversion and dictionary selection live here.
-
-This module stays free of Anki imports on purpose: callers that live inside
-Anki (editor.py, gui.py) pass the add-on config in, rather than this module
-reaching out to Anki itself. That keeps it importable anywhere.
-
-Note: cli.py uses its own sys.path setup and bare module imports, so it
-does not use these helpers. Keep the two in sync if the logic changes.
-"""
-
+import re
+from html import unescape
 from typing import Optional, Set
 
-from .profiles import default_profile_id_for_dict, get_profile
-
-
-def lookup_macos(word: str, macos_dict, parts: Set[str],
-                 dict_name: Optional[str] = None,
-                 profile: Optional[dict] = None) -> str:
-    """
-    Look up `word` in a macOS dictionary and return formatted HTML.
-
-    Args:
-        word:       the word as the user typed it
-        macos_dict: a dict_lookup.MacOSDictionary instance
-        parts:      which parts to include (see profiles.profile_parts)
-        dict_name:  restrict the lookup to one dictionary by name;
-                    None/"" means "all active dictionaries"
-        profile:    parsing rules for this dictionary (profiles.py);
-                    None = choose a preset by dictionary name
-    """
+# Anki imports the add-on as a package. Running cli.py loads sibling files directly.
+if __package__:
     from .convert import to_simplified, to_traditional
     from .formatter import format_macos_entry
+    from .profiles import WHOLE_ENTRY, available_profiles, default_profile_id_for_dict
+else:
+    from convert import to_simplified, to_traditional
+    from formatter import format_macos_entry
+    from profiles import WHOLE_ENTRY, available_profiles, default_profile_id_for_dict
 
-    if profile is None:
-        profile = get_profile(default_profile_id_for_dict(dict_name))
 
-    macos_dict.select_dictionary(dict_name or None)
+def field_word(html: str) -> str:
+    """Read the same lookup text from an Anki field in the editor and bulk tool."""
+    return unescape(re.sub(r"<[^>]+>", "", html or "")).strip()
 
-    # Convert the typed word into the script this dictionary expects
-    # (e.g. 學習 → 学习 for a simplified-Chinese dictionary). If the
-    # converted form isn't found, retry with the original — conversion is
-    # a best guess, and some words only exist in one form.
+
+def lookup_macos(word: str, macos_dict, parts: Set[str], dict_name: Optional[str],
+                 profile: dict, *, partial: bool = False) -> str:
+    """Look up and format one word. Only the command line accepts partial names."""
+    if partial:
+        macos_dict.select_dictionary(dict_name or None, partial=True)
+    else:
+        macos_dict.select_dictionary(dict_name or None)
+
+    # Script conversion can lose distinctions. Retry the original spelling on a miss.
     conversion = profile.get("input_conversion", "none")
     if conversion == "simplified":
         query = to_simplified(word)
@@ -64,7 +47,7 @@ def lookup_macos(word: str, macos_dict, parts: Set[str],
 
 def run_connection(conn: dict, word: str, macos_dict,
                    cfg: Optional[dict] = None) -> str:
-    """Run a configured route through its dictionary's curated presets."""
+    """Apply one saved connection. A disabled or missing source yields no answer."""
     if not macos_dict:
         return ""
     dict_name = conn.get("dict_name")
@@ -73,10 +56,16 @@ def run_connection(conn: dict, word: str, macos_dict,
     settings = (cfg or {}).get("dictionaries", {}).get(dict_name, {})
     if not settings.get("enabled", True):
         return ""
-    from .profiles import available_profiles
-    choices = available_profiles(dict_name)
-    profile_id = conn.get("profile") or settings.get("profile") or default_profile_id_for_dict(dict_name)
-    profile = choices.get(profile_id, get_profile("whole_entry"))
+    if conn.get("profile") == "structured":
+        from .structured_lookup import lookup
+        return lookup(macos_dict, dict_name, word, set(conn.get("parts", [])),
+                      conn.get("direction", ""))[0]
+
+    # Older connections may leave the profile and parts in the dictionary settings.
+    profile_id = conn.get("profile") or settings.get("profile")
+    if not profile_id:
+        profile_id = default_profile_id_for_dict(dict_name)
+    profile = available_profiles(dict_name).get(profile_id, WHOLE_ENTRY)
     parts = set(conn.get("parts", settings.get("parts", ["definitions"])))
     if profile.get("whole_entry"):
         parts = {"definitions"}

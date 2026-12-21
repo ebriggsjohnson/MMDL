@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {"word": "demoterm", "raw": "demoterm dem·o·term | ˈdēmō | noun synthetic.", "expected": "ˈdēmō"},
+    {"word": "demo", "raw": "demo | dē | synthetic", "expected": "dē"},
+    {"word": "demo-", "raw": "demo | dē | synthetic", "expected": ""},
+    {"word": "demo", "raw": "demo | dē |  | dā | synthetic", "expected": ""},
+    {"word": "demo", "raw": "demo | dē, dā | synthetic", "expected": ""},
+    {"word": "demo", "raw": "demo noun missing pronunciation", "expected": ""}
+  ]
+}

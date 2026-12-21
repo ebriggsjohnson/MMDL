@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MMDL • Chinese card review</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:1180px;font:16px/1.5 system-ui;color:#183635;background:#f4f4ef}
+header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:24px;margin:0}small,.muted{color:#516765;font-size:14px}button,input,select{font:inherit;border:1px solid #ced8d3;padding:9px 13px;border-radius:9px;background:white;color:inherit;cursor:pointer}button:hover{border-color:#17766a}input{cursor:text;min-width:0}button:disabled{opacity:.5;cursor:default}.primary{background:#126257;color:white;border:1px solid #126257;font-weight:600}
+main{display:grid;grid-template-columns:260px 1fr;gap:20px;margin:20px 0}
+aside,article{border:1px solid #dde1da;border-radius:16px;background:white;padding:16px;min-width:0}
+aside input,aside select{width:100%;margin-bottom:8px}#words{max-height:65vh;overflow:auto}#words button{display:flex;width:100%;justify-content:space-between;border:0;text-align:left;padding:9px;font-size:19px}#words button:hover,#words .active{background:#e4f3ec}
+article{padding:24px}.preview{border-radius:12px;background:#153e3d;color:white;margin:12px 0 18px;padding:22px;overflow-wrap:anywhere}
+.han{font-size:46px;line-height:1.35;margin-right:12px}.sound{color:#f5d193;font-size:22px}.answer{font-size:23px;margin:10px 0}
+.quote{border-top:1px solid #456967;margin-top:16px;padding-top:14px;color:#e1f2eb}.tag{font-size:14px;color:#bbd9d4}
+#choices button{width:100%;display:block;text-align:left;margin-bottom:6px;overflow-wrap:anywhere}#choices .active{border-color:#126257;background:#edf7f0}#choices b{color:#126257;margin-right:9px}
+#choices{max-height:310px;overflow:auto}#filter{width:100%;margin:12px 0}summary{cursor:pointer}#status{min-height:24px}
+@media(max-width:700px){body{padding:12px}main{display:block}aside,article{padding:14px;margin:12px 0}#words{max-height:140px}.han{font-size:36px}}
+</style>
+<header><div><small>MMDL &nbsp; / &nbsp; CHINESE → ENGLISH</small><h1>Review your cards</h1></div>
+<div class="row"><span id="count"></span><button id="single">Approve single options</button><button id="download" class="primary">Export approved TSV</button></div></header>
+<p class="muted" id="stats"></p>
+<main><aside><input id="search" aria-label="Find word" placeholder="Find Chinese or English">
+<select id="mode" aria-label="Filter words"><option value="all">All words</option><option value="one">One meaning group</option><option value="many">Multiple groups</option><option value="todo">Pending</option><option value="done">Approved</option></select>
+<div id="words"></div></aside>
+<article id="review">
+<div class="row"><b id="title"></b><small id="progress"></small></div><div class="preview" id="preview"></div>
+<div class="row"><button class="primary" id="approve">Approve &amp; next</button><button id="skip">Next</button><button id="remove">Undo approval</button></div>
+<p class="muted" id="status" aria-live="polite"></p>
+<b>Choose a meaning</b><input id="filter" aria-label="Filter meanings" placeholder="Filter by reading or meaning"><div id="choices"></div>
+</article></main>
+<details><summary>How this works and skipped words</summary><p>One Basic note per approved word. The answer includes up to two translations from one dictionary sense and one short example pair when available. The initial suggestion follows dictionary order. It may be uncommon. Select another meaning to preview it, then approve. Your choices stay in this tab until you close it.</p><p>Import the tab-separated file into Anki as Basic, with Front and Back and HTML enabled. Check duplicate handling before importing into an existing deck.</p><p id="skipped"></p></details>
+<script>
+const data=/*DATA*/;
+const cards=data.cards, approved=new Map();
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+function answer(s){
+  const label=[s.reading,s.pos].filter(Boolean).map(esc).join(' · ');
+  const pair=s.example?'<br><br>'+s.example.map(esc).join('<br>'):'';
+  return (label?'<small>'+label+'</small><br>':'')+'<b>'+esc(s.meaning)+'</b>'+pair;
+}
+function tsv(){
+ const field=s=>s.replace(/[\r\n\t]+/g,' ');
+ return ['#separator:tab','#html:true','#columns:Front\tBack',...cards.filter(c=>approved.has(c.word)).map(c=>field(esc(c.word).replace(/^#/,'&#35;'))+'\t'+field(answer(c.options[approved.get(c.word)])))].join('\n')+'\n';
+}
+const el=id=>document.getElementById(id);
+let current=0, selected=0;
+const match=(s,q)=>[s.meaning,s.reading,s.pos,...s.extra].join(' ').toLowerCase().includes(q.trim().toLowerCase());
+function visible(){return cards.map((c,i)=>i).filter(i=>{
+ const c=cards[i], mode=el('mode').value, q=el('search').value.trim();
+ return ({all:true,one:c.options.length===1,many:c.options.length>1,todo:!approved.has(c.word),done:approved.has(c.word)})[mode]&&(c.word.includes(q)||c.options.some(s=>match(s,q)));
+})}
+function list(){
+ el('words').innerHTML=visible().map(i=>'<button class="'+(i===current?'active':'')+'" data-i="'+i+'">'+esc(cards[i].word)+'<small>'+(approved.has(cards[i].word)?'✓ ': '')+cards[i].options.length+'</small></button>').join('')||'No matches';
+ const singles=cards.filter(c=>c.options.length===1&&!approved.has(c.word)).length;
+ el('single').disabled=!singles;el('single').textContent='Approve '+singles+' single-option words';
+ el('count').textContent=approved.size+' approved';el('download').disabled=!approved.size;
+}
+function draw(){
+ const c=cards[current];list();el('review').hidden=!c;if(!c)return;
+ const s=c.options[selected], a=approved.get(c.word);
+ el('title').textContent=c.options.length+' meaning group'+(c.options.length===1?'':'s');
+ el('progress').textContent='Preview '+(selected+1)+' of '+c.options.length;
+ el('preview').innerHTML='<span class="han">'+esc(c.word)+'</span><span class="sound">'+esc(s.reading)+'</span><div class="tag">'+esc(s.pos)+(s.usage?' · usage':'')+'</div><div class="answer">'+esc(s.meaning)+'</div>'+(s.example?'<div class="quote">'+s.example.map(esc).join('<br>')+'</div>':'');
+ el('approve').textContent=a===undefined?'Approve & next':'Save & next';el('remove').disabled=a===undefined;
+ el('status').textContent=(a===undefined?'Pending approval.':a===selected?'Approved.':'Preview changed. Save to replace the approved meaning.')+(s.extra.length?' Additional translations omitted: '+s.extra.join(', '):'');
+ el('choices').innerHTML=c.options.map((o,n)=>!match(o,el('filter').value)?'':'<button data-n="'+n+'" class="'+(n===selected?'active':'')+'"><b>'+esc(o.reading)+'</b><small>'+esc(o.pos)+'</small> '+esc(o.meaning)+'</button>').join('')||'No matching meaning';
+}
+function openWord(i){current=i;selected=cards[i]?(approved.get(cards[i].word)??0):0;el('filter').value='';draw();el('choices').scrollTop=0;el('words').querySelector('.active')?.scrollIntoView({block:'nearest'})}
+function advance(){const ids=visible();openWord(ids.find(i=>i>current)??ids[0]??-1)}
+el('words').onclick=e=>{const b=e.target.closest('button');if(b)openWord(+b.dataset.i)};
+el('choices').onclick=e=>{const b=e.target.closest('button');if(b){selected=+b.dataset.n;draw()}};
+el('single').onclick=()=>{
+ for(const c of cards)if(c.options.length===1)approved.set(c.word,0);
+ el('mode').value='todo';el('search').value='';openWord(visible()[0]??-1);
+};
+el('approve').onclick=()=>{approved.set(cards[current].word,selected);advance()};
+el('skip').onclick=advance;
+el('remove').onclick=()=>{approved.delete(cards[current].word);if(el('mode').value==='done')advance();else draw()};
+el('search').oninput=el('mode').onchange=()=>openWord(visible()[0]??-1);
+el('filter').oninput=draw;
+el('download').onclick=()=>{const a=document.createElement('a');a.download='Chinese-approved.tsv';a.href=URL.createObjectURL(new Blob([tsv()],{type:'text/tab-separated-values;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+el('stats').textContent=cards.length+' words available · '+data.counts.multiple+' with multiple groups · '+data.skipped.length+' skipped. Only approved cards will export.';
+el('skipped').textContent='No usable exact entry: '+data.skipped.join(' · ');
+openWord(0);
+</script></html>
