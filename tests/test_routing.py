@@ -61,6 +61,16 @@ def test_only_matching_curated_presets_are_available():
     assert list(profiles.available_profiles("现代汉语规范词典")) == ["xiandai_hanyu_sample", "whole_entry", "formatted", "compact"]
 
 
+def test_connections_to_one_dictionary_keep_independent_formats():
+    backend = Mock()
+    backend.lookup.return_value = "sample noun an example ▸ a short sentence"
+    cfg = {"dictionaries": {"Test": {"enabled": True}}}
+    plain = {"dict_name": "Test", "profile": "whole_entry"}
+    compact = dict(plain, profile="compact")
+    assert "<details>" in lookup.run_connection(compact, "sample", backend, cfg)
+    assert "<details>" not in lookup.run_connection(plain, "sample", backend, cfg)
+
+
 def test_disabled_or_unnamed_dictionary_never_runs():
     backend = Mock()
     assert lookup.run_connection({"dict_name": ""}, "word", backend) == ""

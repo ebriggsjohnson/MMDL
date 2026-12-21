@@ -1,6 +1,6 @@
 [
-  {"word":"fucking","sentence":"I left my fucking keys on the train again.","lemma":"fucking","meaning":"an intensifier expressing frustration","ambiguous":false},
-  {"word":"fucking","sentence":"Those two have been fucking each other for months.","lemma":"fuck","meaning":"having sex","ambiguous":false},
+  {"word":"freezing","sentence":"It was freezing cold on the platform this morning.","lemma":"freezing","meaning":"extremely","ambiguous":false},
+  {"word":"freezing","sentence":"The pond is freezing over again.","lemma":"freeze","meaning":"turning to ice","ambiguous":false},
   {"word":"means","sentence":"Do you know what that sign means?","lemma":"mean","meaning":"signifies","ambiguous":false},
   {"word":"means","sentence":"The ferry was our only means of getting home.","lemma":"means","meaning":"way of doing something","ambiguous":false},
   {"word":"laughing","sentence":"Even in the old black and white photo, I recognized her laughing eyes.","lemma":"laughing","meaning":"showing amusement","ambiguous":false},

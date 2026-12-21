@@ -13,7 +13,7 @@ from .dictionary_metadata import (
 )
 from .lookup import lookup_macos
 from .packs import pack_for_dictionary, recommended_sources
-from .profiles import available_profiles, connection_profiles, part_label, profile_parts
+from .profiles import connection_profiles, part_label, profile_parts
 from .widgets import dialog_buttons, dialog_layout, fit_combo, heading
 
 
@@ -134,7 +134,7 @@ class ConnectionEditDialog(QDialog):
 
     def __init__(self, parent, field_names, connection=None, dictionaries=None, occupied=()):
         super().__init__(parent)
-        self._dictionaries = dictionaries or {}
+        dictionaries = dictionaries or {}
         conn = connection or {}
         self._field_names = field_names
         self._occupied = set(occupied)
@@ -143,7 +143,7 @@ class ConnectionEditDialog(QDialog):
         self.resize(560, 540)
         layout = dialog_layout(self)
         self._language = None  # Guided setup adds the language selector later.
-        self._add_fields(layout, conn)
+        self._add_fields(layout, conn, dictionaries)
         self._add_format(conn)
         self._add_preview(layout)
         title = "Done" if connection else "Add Connection"
@@ -156,7 +156,7 @@ class ConnectionEditDialog(QDialog):
         QWidget.setTabOrder(self._input, self._output)
         QWidget.setTabOrder(self._output, self.options.combo)
 
-    def _add_fields(self, layout, conn):
+    def _add_fields(self, layout, conn, dictionaries):
         field_names = self._field_names
         self._form = form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
@@ -179,7 +179,7 @@ class ConnectionEditDialog(QDialog):
         self._catalog = available_dictionaries()
         self._names = list(dict.fromkeys(
             item["name"] for item in self._catalog
-            if self._dictionaries.get(item["name"], {}).get("enabled", True)
+            if dictionaries.get(item["name"], {}).get("enabled", True)
             or item["name"] == saved_name
         ))
         for name in self._names:
@@ -262,15 +262,10 @@ class ConnectionEditDialog(QDialog):
     def _format_defaults(self):
         name = self._dictionary.currentData() or ""
         pack = pack_for_dictionary(name)
-        settings = self._dictionaries.get(name, {})
-        profile_id = settings.get("profile", pack["profile"])
-        if (self._language is not None and self._language.currentData() != "manual"
-                and name and "profile" not in settings
-                and pack["profile"] == "whole_entry"):
+        guided = self._language is not None and self._language.currentData() != "manual"
+        if guided and name and pack["profile"] == "whole_entry":
             return {"profile": "formatted", "parts": ["definitions"]}
-        if profile_id not in available_profiles(name):
-            return {"profile": pack["profile"], "parts": pack["parts"]}
-        return {"profile": profile_id, "parts": settings.get("parts", pack["parts"])}
+        return pack
 
     def _dictionary_changed(self):
         self._saved_direction = None

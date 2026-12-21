@@ -10,7 +10,7 @@ Say I’m making French flashcards. I type `vélo` on the front, hit **Tab**, an
 
 ## Setup
 
-You’ll need **Anki Desktop on a Mac**. MMDL uses dictionaries you’ve downloaded on that Mac. Once you have one, lookups work offline.
+You’ll need **Anki Desktop on a Mac**. This walkthrough was tested with **Anki 26.09.4**. MMDL uses dictionaries you’ve downloaded on that Mac. Once you have one, lookups work offline.
 
 ### Get a dictionary
 
@@ -22,8 +22,8 @@ You’ll need **Anki Desktop on a Mac**. MMDL uses dictionaries you’ve downloa
 
 If you already see **MMDL** in Anki’s menu bar, skip this part.
 
-1. Get `mmdl.ankiaddon` from whoever sent you the beta or from **Assets** on the [GitHub releases page](https://github.com/ebriggsjohnson/MMDL/releases). Skip the source code downloads.
-2. In Anki, go to **Tools → Add-ons → Install from file** and select `mmdl.ankiaddon`.
+1. Search [AnkiWeb’s add-ons](https://ankiweb.net/shared/addons) for `MMDL`. Open the listing and copy the add-on code. If you can’t find the listing, follow the [local build and install instructions](README.md#building-locally), then skip to setup below.
+2. In Anki, choose **Tools → Add-ons → Get Add-ons**, paste the code, and click **OK**.
 3. Quit Anki completely with **⌘ Q** and reopen it. You should see **MMDL** in the menu bar.
 
 ### Tell MMDL where to put the definition

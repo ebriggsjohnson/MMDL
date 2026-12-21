@@ -65,8 +65,8 @@ Keep regression fixtures synthetic. Store local source comparisons under ignored
 
 ## Settings
 
-`dictionaries[name]` contains the use switch and default format for new routes.
-`note_types[name].connections` contains explicit input-to-output routes. No
+`dictionaries[name]` stores whether the dictionary is enabled.
+`note_types[name].connections` stores the fields, format and parts for each connection. No
 connection means no automatic fill. Input and output fields must be different.
 
 Settings are edited in a copy until Save. Switching note types first saves the
@@ -126,4 +126,4 @@ When comparing new methods, check candidate availability first, then title choic
 
 ## Formatting complete entries
 
-Guided setup suggests formatted when the pack uses whole_entry and no dictionary profile is saved. The standard lookup supplies one text result. formatted_entry.py escapes slices of that text in order and applies inline styling to recognizable markers. No XML, direction inference or part extraction is required. Native details folds long answers near a structural break, sentence or space. Unbroken strings stay visible. A successful round trip verifies preservation of the returned text only. Sense choice and visual quality need separate review.
+Guided setup suggests formatted when the pack uses whole_entry. The standard lookup supplies one text result. formatted_entry.py escapes slices of that text in order and applies inline styling to recognizable markers. No XML, direction inference or part extraction is required. Native details folds long answers near a structural break, sentence or space. Unbroken strings stay visible. A successful round trip verifies preservation of the returned text only. Sense choice and visual quality need separate review.

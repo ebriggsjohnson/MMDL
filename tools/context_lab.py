@@ -1,4 +1,5 @@
 """Development-only challenge: predict dictionary title, not meaning within an article."""
+import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256
 import json
@@ -31,8 +32,23 @@ def capture(words):
     db = MacOSDictionary()
     db.select_dictionary("牛津英汉汉英词典")
     assert db.get_selected_dictionary() == "牛津英汉汉英词典"
-    DEST.mkdir(exist_ok=True, parents=True)
-    (DEST/"raw.json").write_text(json.dumps({w: db.lookup(w) for w in sorted(words)}, ensure_ascii=False))
+    return {w: db.lookup(w) for w in sorted(words)}
+
+
+def load_lookups(words, *, capture_missing=False):
+    """Keep prior captures, but only score words in the current fixture."""
+    path = DEST / "raw.json"
+    raw = json.loads(path.read_text()) if path.exists() else {}
+    missing = words - raw.keys()
+    if missing:
+        if not capture_missing:
+            raise SystemExit("Missing context lookups. Run python3 -m tools.context_lab --capture")
+        raw.update(capture(missing))
+        DEST.mkdir(exist_ok=True, parents=True)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(raw, ensure_ascii=False))
+        temp.replace(path)
+    return {word: raw[word] for word in sorted(words)}
 
 
 def candidates(index, word, raw):
@@ -115,16 +131,17 @@ def predict(word, sentence, choices, stats):
     return votes["verb" if score > 0 else "other"]
 
 
-def run():
+def run(*, capture_missing=False):
     from tools.context_ranker import rank
-    raw = json.loads((DEST / "raw.json").read_text())
+    cases = json.loads(CHALLENGE.read_text())
+    raw = load_lookups({case["word"] for case in cases}, capture_missing=capture_missing)
     idx = local_index()
     catalog = {w: candidates(idx,w,text) for w,text in raw.items()}
     excluded = set(raw).union(*(set(x[0]) for x in catalog.values()))
     stats = train(idx,excluded)
     print({k:v["total"] for k,v in stats.items()})
     scored, totals = [], defaultdict(Counter)
-    for item in json.loads(CHALLENGE.read_text()):
+    for item in cases:
         w, s = item["word"],item["sentence"]
         c, d, live = catalog[w]
         retrieval = rank(w, s, {k:v["examples"] for k,v in c.items()})
@@ -152,4 +169,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture", action="store_true", help="Look up missing words on this Mac")
+    run(capture_missing=parser.parse_args().capture)

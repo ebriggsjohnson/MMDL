@@ -61,12 +61,7 @@ def run_connection(conn: dict, word: str, macos_dict,
         return lookup(macos_dict, dict_name, word, set(conn.get("parts", [])),
                       conn.get("direction", ""))[0]
 
-    # Older connections may leave the profile and parts in the dictionary settings.
-    profile_id = conn.get("profile") or settings.get("profile")
-    if not profile_id:
-        profile_id = default_profile_id_for_dict(dict_name)
+    profile_id = conn.get("profile") or default_profile_id_for_dict(dict_name)
     profile = available_profiles(dict_name).get(profile_id, WHOLE_ENTRY)
-    parts = set(conn.get("parts", settings.get("parts", ["definitions"])))
-    if profile.get("whole_entry"):
-        parts = {"definitions"}
+    parts = {"definitions"} if profile.get("whole_entry") else set(conn.get("parts", ["definitions"]))
     return lookup_macos(word, macos_dict, parts, dict_name, profile)

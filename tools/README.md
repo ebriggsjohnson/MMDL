@@ -1,6 +1,6 @@
 # Developing dictionary presets
 
-Run from the project root with Python 3.9+. The sampler needs macOS DictionaryServices and a downloaded dictionary. Evaluation and annotation work offline on saved captures. No model API key is needed. Codex can follow the repository's `dictionary-parser` skill to review failures and iterate on rules.
+Run from the project root with Python 3.9+. The sampler needs macOS DictionaryServices and a downloaded dictionary. Evaluation and annotation work offline on saved captures.
 
 ```sh
 python3 cli.py --list-dicts
@@ -26,7 +26,7 @@ For other dictionaries or ambiguous cases, work on a copy of the capture. Annota
 {"pronunciation":"cí","sections":{},"senses":[{"number":"","pos":"名","definition":"示例","examples":["好词"]}]}
 ```
 
-A reviewed row overrides automatic labels. Leave uncertain records without a reviewed key. Keep evidence files separate from capture files. No automatic model calls are made.
+A reviewed row overrides automatic labels. Leave uncertain records without a reviewed key. Keep evidence files separate from capture files.
 
 ## First run
 
@@ -199,7 +199,11 @@ Run `python3 -m tools.sdcc_comparison` after the Chinese preset frequency pass. 
 
 Run `python3 -m tools.compact_review` for the existing 300-word sample, or supply `--words path/to/words.txt` with one simplified Chinese word per line for a local custom review. Open datasets/universal/context/compact.html or custom.html. Approvals are in memory for the current tab. The TSV exports only approved Basic notes, with HTML in the answers. The bulk action accepts every word with one displayed choice. Excluded senses, unresolved titles and missed dictionary records may still exist. With bundled Anki Python, run `-m tools.compact_smoke` on the sample page to exercise selection and verify all 202 exported notes in a temporary collection. To verify a specific file independently run `-m tools.compact_import path/to/export.tsv`.
 
-The separate title experiment uses original synthetic English sentences. The benchmark author and retrieval developer worked independently. Run `python3 -m tools.context_lab` with the local Oxford captures in datasets/universal/context/raw.json and `python3 -m tools.context_candidates` for the post-test candidate analysis. This is a small deliberately difficult development set. The classifier uses weak labels from unambiguous parts of speech, never the author's context labels. Title agreement can overstate sense accuracy and understate correct redirects. Keep the scored set out of future tuning evaluations.
+## Choosing a headword from context
+
+The [synthetic examples](../tests/fixtures/context_pairs.json) pair words that have different meanings in different sentences. For example, *freezing* intensifies *cold* in one sentence and describes a pond turning to ice in another. The experiment checks which dictionary headword a lookup selects. It does not score the meaning within the entry.
+
+With the Oxford English–Chinese dictionary installed and a local inventory from `python3 -m tools.inventory`, run `python3 -m tools.context_lab --capture` to collect missing lookups and score the examples. To reuse a complete capture, omit `--capture`. Run `python3 -m tools.context_candidates` to inspect alternative entries. Captures and reports stay under `datasets/universal/context/`. Keep the scored examples out of future tuning evaluations.
 
 ## Checking a new release archive
 

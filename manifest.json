@@ -1,6 +1,6 @@
 {
   "package": "mmdl",
   "name": "MMDL — macOS Multilingual Dictionary Lookup",
-  "min_point_version": 50,
+  "min_point_version": 260904,
   "conflicts": []
 }

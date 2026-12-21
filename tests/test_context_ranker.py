@@ -1,5 +1,29 @@
 """Invented English contexts for the development ranker."""
+import json
+
+import pytest
+
+from tools import context_lab
 from tools.context_ranker import rank
+
+
+def test_context_fixture_can_change_without_losing_saved_lookups(tmp_path, monkeypatch):
+    monkeypatch.setattr(context_lab, "DEST", tmp_path)
+    saved = tmp_path / "raw.json"
+    saved.write_text(json.dumps({"old": "keep", "known": "cached"}))
+    words = {"known", "new"}
+
+    def capture(missing):
+        assert missing == {"new"}
+        return {"new": "sample"}
+
+    monkeypatch.setattr(context_lab, "capture", capture)
+    with pytest.raises(SystemExit, match="--capture"):
+        context_lab.load_lookups(words)
+    expected = {"known": "cached", "new": "sample"}
+    assert context_lab.load_lookups(words, capture_missing=True) == expected
+    assert context_lab.load_lookups(words) == expected
+    assert json.loads(saved.read_text())["old"] == "keep"
 
 
 def test_grammar_and_inflection():

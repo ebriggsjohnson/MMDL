@@ -1,6 +1,6 @@
 # MMDL release guide
 
-**Recommendation for the first release** — Run a small Mac beta before listing the add-on publicly. Lead with Formatted entry. Keep Dictionary fields labeled experimental. Make it clear that macOS may choose the other language for a shared spelling.
+Lead with Formatted entry. Keep Dictionary fields labeled experimental. Mention that macOS can choose the other language for a shared spelling.
 
 ## How it works in one minute
 
@@ -28,13 +28,13 @@ For a short review of the code that can change a note, follow the [five-step rea
 | Chinese conversion | [convert.py](convert.py), [vendor/opencc](vendor/opencc) | Converts between scripts locally when requested by a preset. |
 | Experimental fields | [structured_lookup.py](structured_lookup.py), [structured.py](structured.py) | Builds an in-memory index from installed XML, then selects and renders fields. `dictionary_sources.py` checks versions and directions. `dictionary_body.py` reads records. `dictionary_keys.py`, `dictionary_senses.py` and `dictionary_thai.py` handle alternate names, sense links and special cases. See [DESIGN.md](DESIGN.md). |
 | What ships | [build_package.py](build_package.py), [manifest.json](manifest.json) | Builds a ZIP with an explicit file list, metadata, settings, code and license notices. |
-| What stays here | [tests/](tests/), [tools/](tools/README.md), [cli.py](cli.py), PLAN.md | Tests, corpus analysis, experiments, command-line lookup and work history stay outside the add-on. Local captures and reports belong in ignored datasets/. |
+| What stays here | [tests/](tests/), [tools/](tools/README.md), [cli.py](cli.py) | Tests, corpus analysis, experiments and command-line lookup stay outside the add-on. Local captures and reports belong in ignored datasets/. |
 
 ## Before uploading
 
 1. **Make the source reproducible.** Review `git status --short` and ensure every file in the build list is versioned when you make the release commit. Include the tests and necessary development tools. Run the checks again from that clean checkout. Keep personal meta.json, caches, datasets and dist out of Git.
-2. **Check compatibility.** The desktop checks passed on one Apple Silicon Mac running macOS 27.0.1 with Anki 26.09.4 and Qt 6.11.0. They also passed at the manifest minimum in an isolated Python environment with Anki and aqt 2.1.50 and Qt 6.2.4. The older test used Python packages with update prompts disabled. We have not tested the original 2.1.50 app bundle, Qt 5 or other macOS versions. Keep the listing specific about what was tested.
-3. **Try a second Mac.** Have someone unfamiliar with MMDL start with a single downloaded dictionary. Observe whether they can save a connection and add a card without help. Try a miss, an existing answer, an ambiguous spelling, a long answer, Fill Deck and Undo. Ask for their Anki and macOS versions, dictionary name, word and expected versus actual result. Avoid requesting their collection.
+2. **Check compatibility.** The release minimum is Anki 26.09.4 (`260904`). Desktop checks ran on one Apple Silicon Mac with macOS 27.0.1, PyQt 6.11.0 and runtime Qt 6.11.2. Keep the supported range separate from untested hardware and macOS versions. The earlier isolated Python checks on 2.1.50 did not cover its original app bundle.
+3. **Try a new setup.** Use the disposable base in the desktop checks. Verify settings, preview, Tab-to-fill, the duplicate warning, a long answer, subdeck scope and Undo. Check a missing word and an existing answer.
 4. **Check the claims.** For bilingual words, manually verify language and meaning. On the test Mac, ordinary macOS lookup returned English articles for German *bin*, Italian *dire* and Spanish *soy*. In experimental Dictionary fields, German and Spanish followed cross-references and Italian was ambiguous. Eighteen long answers expanded and collapsed without horizontal overflow in desktop WebEngine at 320, 375 and 430 CSS pixels. Verify a synced long card on the intended phone before claiming mobile support. Offer Whole entry if folding is unsuitable. Lookup requires Anki Desktop on macOS.
 5. **Upload only the tested file** `dist/mmdl.ankiaddon`. Use the [official packaging guide](https://docs.ankiweb.net/addons/sharing) and check the [current terms](https://ankiweb.net/account/terms) and upload form. Keep the MIT and OpenCC notices. Include a support contact and a description of what was tested. The archive contains no Apple dictionary articles or indexes. Review rights separately before sharing decks containing copied definitions.
 
@@ -63,45 +63,41 @@ This checks 25,000 notes plus one in an unrelated deck. It uses real Anki storag
 
 For optional tests using previously collected local inputs, see [tools/README.md](tools/README.md). Compare counts, missed queries, text preservation and saved card output separately. A returned article can be perfectly preserved and still answer the wrong question.
 
-## Publish a GitHub beta
+## Prepare the AnkiWeb listing
 
-The checkout already has an `origin` remote for [ebriggsjohnson/MMDL](https://github.com/ebriggsjohnson/MMDL). From the project root, check the branch and working files first. These commands assume you are on `main` and have no earlier staged changes.
+Use the [Share Add-on form](https://ankiweb.net/shared/upload). Use one branch with minimum and maximum set to the tested Anki version, currently `26.09.4`. Leave the maximum positive to allow newer versions. Choose the exact archive whose checksum was printed by the passing release checks. Keep its checksum with the source revision. After publication, verify the assigned code in a separate Anki base and add the direct listing link to the installation instructions.
 
-```sh
-git status --short --branch
-git fetch origin
-git rev-list --left-right --count main...origin/main
-```
+## Suggested AnkiWeb listing
 
-If the two counts are zero, the branches match. Otherwise review the differences before continuing. Create a branch and stage the files for this beta.
+**MMDL — macOS Multilingual Dictionary Lookup**
 
-```sh
-git switch -c release/mmdl-beta
-git add -- .gitignore README.md DESIGN.md RELEASE.md WALKTHROUGH.md docs/walkthrough config.md ./*.py tests tools
-git diff --cached --stat
-git diff --cached --check
-git status --short
-```
+**Tags** `dictionary macos vocabulary languages offline`
 
-Review the staged paths. Include the [walkthrough](WALKTHROUGH.md) and its four screenshots, all the new Python modules, tests and developer tools. Keep `meta.json`, `datasets/`, `dist/`, `.agents/`, `AGENTS.md` and `PLAN.md` out of the commit. Check that no unrelated files have appeared under `tests/` or `tools/`. Then run the release checks, commit and push the branch.
+**Support page** [GitHub Issues](https://github.com/ebriggsjohnson/MMDL/issues)
 
-```sh
-sh tests/release.sh --desktop
-git commit -m "Prepare MMDL for a macOS beta"
-git push -u origin release/mmdl-beta
-```
+### Description
 
-1. [Open a pull request](https://github.com/ebriggsjohnson/MMDL/compare/main...release/mmdl-beta) into `main`. Review the file list and merge when ready.
-2. From a clean checkout of the merged revision, repeat the release checks. If the source has changed, retest the new archive. Record the SHA-256 printed by the script.
-3. [Draft a GitHub release](https://github.com/ebriggsjohnson/MMDL/releases/new) at the tested commit. Use an unused tag such as `v0.1.0-beta.1`, select **pre-release**, and attach only `dist/mmdl.ankiaddon`. Include the checksum, install steps, tested versions and known limitations. Tell testers to download that file from Assets. GitHub's automatic source archives are for developers.
-4. Check repository visibility before sharing the link. A public pre-release is visible to everyone. For a private trial, keep access limited to invited testers. See [GitHub's release guide](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
+Type a word on the front of a card, hit **Tab**, and MMDL fills in the back from a dictionary on your Mac. Keep the whole entry or edit it down to the one meaning you’re studying.
 
-## Suggested AnkiWeb description
+**Requires Anki Desktop on macOS.** Once you’ve downloaded a dictionary, lookups work offline. No API key needed.
 
-**MMDL — Offline dictionary lookup for Anki on macOS**
+1. Open the **Dictionary** app on your Mac. In **Dictionary → Settings**, check the dictionary you want and let it download.
+2. In Anki, go to **MMDL → Settings…** and choose your note type. Automatic fill applies to that note type in every deck.
+3. Click **Add Connection…**, pick a dictionary, and choose the word and answer fields. With **Basic**, try **Front → Back**.
+4. Start with **Formatted entry**. Preview a word you know, click **Add Connection**, then **Save**.
+5. Open **Add**, type a word in Front and hit Tab. Click **典** in the editor to pause or resume automatic fill.
 
-Type a word, press Tab, and fill another field from a dictionary you downloaded in Apple's Dictionary app. Choose plain text, a formatted entry with expandable answers, or a compact opening. Selected dictionaries also offer individual fields such as pronunciation. Dictionary fields are experimental.
+[Connection settings](https://github.com/ebriggsjohnson/MMDL/blob/8730152c6fb0192e16af763f1bb27050a3e602ca/docs/walkthrough/connection.png) · [Example card](https://github.com/ebriggsjohnson/MMDL/blob/8730152c6fb0192e16af763f1bb27050a3e602ca/docs/walkthrough/editor.png)
 
-Open Dictionary on your Mac and download a dictionary in Settings. In Anki, choose **MMDL → Settings → Add Connection…**, check your note type and fields, preview a word and save. The **典** button pauses automatic fill. Existing answers are protected by default. Try **Fill Deck…** on a small deck first. It includes subdecks and supports Undo.
+**Already have a deck of words?** Try **MMDL → Fill Deck…** on a small deck first. It includes subdecks. Leave overwrite off to protect existing answers. One Undo immediately after the fill reverses the batch. Cards made from the same note share its fields.
 
-For Anki Desktop on macOS. Tested on Anki 26.09.4 and macOS 27.0.1. Dictionary availability varies. Bilingual lookups can return the other language, and some words have no result. Check the preview before filling many notes. Lookup runs locally. Saved answers are part of your Anki notes. No dictionary downloads are included.
+**A few things worth knowing**
+
+- Changing a word won’t replace an existing answer by default. To redo just one, clear the answer and Tab out of the word field again.
+- Bilingual dictionaries sometimes return the other language for a shared spelling. Check the preview. **Dictionary fields** is experimental and available for selected dictionary versions.
+- Definitions are saved in your notes and go along when you sync or export. New lookups require your Mac. No macOS dictionary articles are bundled.
+- Tested with Anki 26.09.4 on an Apple Silicon Mac running macOS 27.0.1. Dictionary availability and lookup behavior may vary after macOS updates.
+
+[Report a problem](https://github.com/ebriggsjohnson/MMDL/issues) with your Anki and macOS versions, dictionary, and example word. Please leave out your collection and private notes.
+
+[Source code](https://github.com/ebriggsjohnson/MMDL) · MIT license · Includes OpenCC under Apache 2.0

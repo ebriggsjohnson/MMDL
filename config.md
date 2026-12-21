@@ -4,9 +4,9 @@ Use **MMDL → Settings** to configure dictionaries and connections.
 
 - `auto_generate`: the **典** toolbar switch.
 - `overwrite_existing`: allow automatic fill to replace text.
-- `dictionaries`: enabled sources and any previously saved defaults.
+- `dictionaries`: which dictionary sources are enabled.
 - `last_note_type` stores the note type ID selected when Settings was saved.
-- `note_types`: explicit connections for each note type.
+- `note_types`: connections for each note type, including the format and parts for each answer.
 
 Example:
 

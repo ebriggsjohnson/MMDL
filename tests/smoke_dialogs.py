@@ -76,7 +76,7 @@ settings = core_gui.SettingsDialog(parent)
 settings.show()
 app.processEvents()
 settings.grab().save(str(shots / "settings.png"))
-assert settings._connections == []  # retired route is absent from the UI
+assert settings._connections == []
 route = {"dict_name": "Test dictionary",
          "input_field": "Front", "output_field": "Definition", "parts": ["definitions"]}
 settings._connections.append(route)
@@ -101,8 +101,6 @@ connection.grab().save(str(shots / "connection.png"))
 connection._save()
 assert connection.result() == QtWidgets.QDialog.DialogCode.Accepted
 
-assert not hasattr(core_gui, "DictionaryFormatDialog")
-assert not hasattr(core_gui, "ProfileEditDialog")
 assert connection.options.combo.count() == 3
 assert connection.options.combo.currentData() == "whole_entry"
 print("MMDL settings and curated presets passed.")
@@ -131,12 +129,12 @@ guided.grab().save(str(shots / "language.png"))
 guided.reject()
 assert not guided.result()
 
-# Search, cancel and preference preservation.
+# Disabling a dictionary should leave the connection's format intact.
 before = deepcopy(configs["smoke_core"])
 settings = core_gui.SettingsDialog(parent)
 assert settings._model_combo.currentText() == "Vocabulary"
 assert settings._table.item(0).text() == "Front → Definition\nTest dictionary"
-settings._dictionaries["Test dictionary"] = {"profile": "compact"}
+settings._connections[0]["profile"] = "compact"
 manager = core_gui.DictionaryManager(settings, settings._catalog, settings._dictionaries)
 manager.search.setText("english test")
 visible = [manager.items.item(i) for i in range(manager.items.count())
@@ -146,7 +144,8 @@ visible[0].setCheckState(QtCore.Qt.CheckState.Unchecked)
 manager.search.setText("no result")
 assert not manager.empty.isHidden()
 manager.apply_to(settings._dictionaries)
-assert settings._dictionaries["Test dictionary"] == {"profile": "compact", "enabled": False}
+assert settings._dictionaries["Test dictionary"] == {"enabled": False}
+assert settings._connections[0]["profile"] == "compact"
 settings.reject()
 assert configs["smoke_core"] == before
 
@@ -154,9 +153,11 @@ settings = core_gui.SettingsDialog(parent)
 settings._model_combo.setCurrentIndex(1)
 settings._save()
 assert core_gui.SettingsDialog(parent)._model_combo.currentText() == "Words"
-manual = core_gui.LanguageSetupDialog(parent, ["Front", "Back"], {"Test dictionary": {"profile": "compact"}}, {})
+manual = core_gui.LanguageSetupDialog(parent, ["Front", "Back"], {}, {})
 manual._dictionary.setCurrentIndex(manual._dictionary.findData("Test dictionary"))
-assert manual.options.combo.currentData() == "compact"
+assert manual.options.combo.currentData() == "whole_entry"
+saved = core_gui.ConnectionEditDialog(parent, ["Front", "Definition"], dict(route, profile="compact"))
+assert saved.options.combo.currentData() == "compact"
 assert manual._language.currentData() == "manual"
 assert manual._target.isHidden() and manual._form.labelForField(manual._target).isHidden()
 guided._language.setCurrentIndex(guided._language.findData("manual"))
