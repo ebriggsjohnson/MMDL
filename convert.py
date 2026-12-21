@@ -3,9 +3,9 @@
 The vendor is package-local so other Anki add-ons cannot replace it through
 sys.path. Each converter loads its dictionaries once, on first use.
 """
-try:
+if __package__:
     from .vendor.opencc import OpenCC
-except ImportError:  # standalone CLI
+else:  # standalone CLI
     from vendor.opencc import OpenCC
 
 _s2t = None

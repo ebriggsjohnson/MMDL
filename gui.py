@@ -1,38 +1,30 @@
-"""Anki dialogs for dictionary defaults, connections, and bulk fill."""
+"""Top-level Anki dialogs for Fill Deck, Settings and managing dictionaries."""
 
-from typing import List
 from copy import deepcopy
 
 from aqt import mw
 from aqt.qt import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextEdit, QPushButton,
-    QComboBox, QCheckBox, QGroupBox,
-    QFormLayout, QGridLayout, QTableWidget, QTabWidget,
-    QTableWidgetItem, QHeaderView, QWidget, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QListWidgetItem, QPushButton, Qt, QVBoxLayout, QWidget,
 )
 from aqt.utils import showInfo, showWarning, tooltip
 
+from .connection_dialog import (
+    ConnectionEditDialog, FormatOptions, LanguageSetupDialog,
+    available_dictionaries,
+)
+from .dictionary_metadata import display_languages, language_choices
+from .fill import connections_for, fill_connection
+from .widgets import dialog_buttons, dialog_layout, fit_combo, heading, two_line_list
 
-# ------------------------------------------------------------------ #
-#  Fill Deck — the one bulk operation                                  #
-# ------------------------------------------------------------------ #
+
+# The packaged integration checks also use these dialogs through gui.
+__all__ = ["SettingsDialog", "FillDeckDialog", "DictionaryManager", "ConnectionEditDialog",
+           "LanguageSetupDialog", "FormatOptions"]
+
 
 class FillDeckDialog(QDialog):
-    """
-    Fill in definition fields across every note in a deck.
-
-    This is the bulk tool. It doesn't create notes and it doesn't export
-    anything — it takes notes you already have and fills the fields your
-    connections point at (Settings → Connections), the same way auto-fill
-    does when you tab out of a field in the editor.
-
-    Because it reuses the connections you already configured, there is
-    nothing to set up here: pick a deck, press the button. Notes whose
-    note type has no connections are skipped.
-
-    By default it only writes to fields that are empty, so running it
-    twice is harmless and your own edits are never overwritten.
-    """
+    """Apply saved connections to existing notes in one undoable operation."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -53,16 +45,16 @@ class FillDeckDialog(QDialog):
         form = QFormLayout()
         self._deck_combo = QComboBox()
         self._deck_combo.setMinimumWidth(300)
+        self._deck_combo.setPlaceholderText("Choose a deck…")
         self._deck_combo.addItem("(whole collection)", None)
         for deck in sorted(mw.col.decks.all_names_and_ids(),
                            key=lambda d: d.name):
             self._deck_combo.addItem(deck.name, deck.id)
+        self._deck_combo.setCurrentIndex(-1)
         form.addRow("Deck", self._deck_combo)
         layout.addLayout(form)
 
-        self._cb_overwrite = QCheckBox(
-            "Overwrite existing text"
-        )
+        self._cb_overwrite = QCheckBox("Overwrite existing text")
         layout.addWidget(self._cb_overwrite)
 
         buttons = QHBoxLayout()
@@ -71,25 +63,29 @@ class FillDeckDialog(QDialog):
         self._btn_close.clicked.connect(self.reject)
         buttons.addWidget(self._btn_close)
         self._btn_fill = QPushButton("Fill")
+        self._btn_fill.setEnabled(False)
+        self._deck_combo.currentIndexChanged.connect(
+            lambda index: self._btn_fill.setEnabled(index >= 0))
         self._btn_fill.setDefault(True)
         self._btn_fill.clicked.connect(self._do_fill)
         buttons.addWidget(self._btn_fill)
         layout.addLayout(buttons)
 
-    # ---------------------------------------------------------------- #
-
-    def _note_ids(self) -> List[int]:
+    def _note_ids(self) -> list[int]:
         """Every note in the chosen deck (or the whole collection)."""
-        deck_name = self._deck_combo.currentText()
-        if self._deck_combo.currentData() is None:
+        if self._deck_combo.currentIndex() < 0:
+            return []
+        deck_id = self._deck_combo.currentData()
+        if deck_id is None:
             return list(mw.col.find_notes(""))
-        # Quote the name — deck names routinely contain spaces and "::".
-        escaped = deck_name.replace('"', '\\"')
-        return list(mw.col.find_notes(f'deck:"{escaped}"'))
+        # Deck names can include search wildcards or the special word "current".
+        ids = mw.col.decks.deck_and_child_ids(deck_id)
+        if not ids:
+            return []
+        return list(mw.col.find_notes(" OR ".join(f"did:{did}" for did in ids)))
 
     def _do_fill(self):
-        from .editor import _get_connections, _cfg
-        from .lookup import run_connection
+        from .editor import _cfg
         from .dict_lookup import MacOSDictionary
         from aqt.operations import CollectionOp
 
@@ -99,282 +95,94 @@ class FillDeckDialog(QDialog):
             return
         cfg = _cfg()
         overwrite = self._cb_overwrite.isChecked()
-        connections = {}
-        for model in mw.col.models.all_names_and_ids():
-            connections[model.name] = _get_connections(model.name)
-        counts = {"filled": 0}
+        if overwrite or self._deck_combo.currentData() is None:
+            from aqt.utils import askUser
+            mode = "Replace existing answers where a lookup succeeds" if overwrite else "Fill empty answers"
+            if not askUser(f"{mode} across {len(note_ids)} notes in {self._deck_combo.currentText()}?",
+                           parent=self, defaultno=True):
+                return
+        filled = 0
 
         def operation(collection):
-            # Create the native backend on this worker; do not share the
-            # editor's selected dictionary while a bulk fill is running.
+            nonlocal filled
+            # The backend remembers its selected dictionary. Give the worker
+            # its own instance so a simultaneous preview cannot change it.
             backend = MacOSDictionary()
             changed_notes = []
             for note_id in note_ids:
                 note = collection.get_note(note_id)
                 changed = False
-                for conn in connections.get(note.note_type()["name"], []):
-                    source = conn.get("input_field")
-                    target = conn.get("output_field")
-                    if source == target or source not in note or target not in note:
-                        continue
-                    if note[target].strip() and not overwrite:
-                        continue
-                    word = _plain_text(note[source]).strip()
-                    if not word:
-                        continue
-                    html = run_connection(conn, word, backend, cfg)
-                    if html and html != note[target]:
-                        note[target] = html
+                for connection in connections_for(cfg, note.note_type()["name"]):
+                    if fill_connection(note, connection, backend, cfg, overwrite=overwrite):
                         changed = True
                 if changed:
                     changed_notes.append(note)
-            counts["filled"] = len(changed_notes)
+
+            # Save once so Anki can undo the whole operation in a single step.
+            filled = len(changed_notes)
             return collection.update_notes(changed_notes)
 
         def finished(changes):
-            showInfo(f"Filled {counts['filled']} of {len(note_ids)} notes. You can undo this fill in Anki.")
+            message = f"Filled {filled} of {len(note_ids)} notes."
+            if filled:
+                message += " You can undo this fill in Anki."
+            showInfo(message)
 
         self.accept()
         CollectionOp(parent=mw, op=operation).success(finished).run_in_background()
 
 
-def _plain_text(html: str) -> str:
-    """Strip HTML tags so a field's text can be used as a lookup word."""
-    import re
-    from html import unescape
-    return unescape(re.sub(r"<[^>]+>", "", html or ""))
-
-
-
-# ------------------------------------------------------------------ #
-#  Helpers                                                             #
-# ------------------------------------------------------------------ #
-
-# ------------------------------------------------------------------ #
-#  Connection constants                                                #
-# ------------------------------------------------------------------ #
-
-class FormatOptions(QWidget):
-    """Preset and output checkboxes shared by dictionary and route dialogs."""
-
-    def __init__(self, dictionary_name, profile_id, parts, parent=None):
+class DictionaryManager(QDialog):
+    def __init__(self, parent, catalog, settings):
         super().__init__(parent)
-        from .profiles import part_label, profile_parts
-        self._part_label = part_label
-        self._profile_parts = profile_parts
-        self.checks = {}
-        layout = QVBoxLayout(self)
-        self.combo = QComboBox()
-        layout.addWidget(self.combo)
-        self.summary = QLabel("Whole entry")
-        layout.addWidget(self.summary)
-        self._parts_layout = QGridLayout()
-        layout.addLayout(self._parts_layout)
-        self.combo.currentIndexChanged.connect(self._preset_changed)
-        self.set_dictionary(dictionary_name, profile_id, parts)
+        self.setWindowTitle("Manage Dictionaries")
+        self.resize(510, 520)
+        layout = dialog_layout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search languages or dictionaries")
+        self.search.setClearButtonEnabled(True)
+        layout.addWidget(self.search)
+        self.items = two_line_list(self, "Dictionaries")
+        layout.addWidget(self.items, 1)
+        self.empty = QLabel("Download dictionaries in Dictionary.app to get started.")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty, 1)
+        for entry in catalog:
+            name = entry["name"]
+            languages = " – ".join(display_languages(entry))
+            item = QListWidgetItem((languages + "\n" + name) if languages else name + "\n")
+            item.setToolTip(name)
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            enabled = settings.get(name, {}).get("enabled", True)
+            item.setCheckState(Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked)
+            self.items.addItem(item)
+        self.search.textChanged.connect(self._filter)
+        self._filter("")
+        dialog_buttons(self, layout, "Done", self.accept)
 
-    def set_dictionary(self, name, profile_id, parts):
-        from .profiles import available_profiles
-        self._profiles = available_profiles(name)
-        self.combo.blockSignals(True)
-        self.combo.clear()
-        for pid, profile in self._profiles.items():
-            if pid == "whole_entry":
-                label = "Whole entry"
-            else:
-                label = "Curated"
-            self.combo.addItem(label, pid)
-        index = self.combo.findData(profile_id)
-        self.combo.setCurrentIndex(index if index >= 0 else 0)
-        self.combo.blockSignals(False)
-        self.combo.setVisible(len(self._profiles) > 1)
-        self.summary.setVisible(len(self._profiles) == 1)
-        self.set_parts(parts)
+    def _filter(self, query):
+        visible = False
+        for i in range(self.items.count()):
+            item = self.items.item(i)
+            match = all(token in item.text().casefold() for token in query.casefold().split())
+            item.setHidden(not match)
+            visible |= match
+        if self.items.count():
+            self.empty.setText("No matching dictionaries")
+        self.items.setVisible(visible)
+        self.empty.setVisible(not visible)
 
-    def profile(self):
-        return self._profiles[self.combo.currentData()]
-
-    def parts(self):
-        if self.profile().get("whole_entry"):
-            return ["definitions"]
-        return [part for part, checkbox in self.checks.items() if checkbox.isChecked()]
-
-    def _preset_changed(self):
-        self.set_parts(["definitions", "pos", "examples"])
-
-    def set_parts(self, parts):
-        while self._parts_layout.count():
-            item = self._parts_layout.takeAt(0)
-            item.widget().deleteLater()
-        self.checks = {}
-        if self.profile().get("whole_entry"):
-            return
-        for index, part in enumerate(self._profile_parts(self.profile())):
-            label = self._part_label(part)
-            checkbox = QCheckBox(label)
-            checkbox.setChecked(part in parts)
-            self.checks[part] = checkbox
-            self._parts_layout.addWidget(checkbox, index // 3, index % 3)
-
-
-class DictionaryFormatDialog(QDialog):
-    """Default output for new connections to one dictionary."""
-
-    def __init__(self, parent, name, settings):
-        super().__init__(parent)
-        from .packs import pack_for_dictionary
-        pack = pack_for_dictionary(name)
-        self.setWindowTitle(f"Format — {name}")
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Applies to new connections."))
-        self.options = FormatOptions(name, settings.get("profile", pack["profile"]),
-                                     settings.get("parts", pack["parts"]))
-        layout.addWidget(self.options)
-        save = QPushButton("Save")
-        save.clicked.connect(self._save)
-        layout.addWidget(save)
-
-    def _save(self):
-        if not self.options.parts():
-            showWarning("Select at least one output part.")
-            return
-        self.accept()
-
-
-class ConnectionEditDialog(QDialog):
-    """Plain-language routing with a preset, part checkboxes, and preview."""
-
-    def __init__(self, parent, field_names, connection=None, dictionaries=None):
-        super().__init__(parent)
-        self._dictionaries = dictionaries or {}
-        conn = connection or {}
-        self._field_names = field_names
-        self.setWindowTitle("Dictionary connection")
-        self.setMinimumWidth(560)
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self._input = QComboBox()
-        self._input.addItems(field_names)
-        self._output = QComboBox()
-        self._output.addItems(field_names)
-        if len(field_names) > 1:
-            self._output.setCurrentIndex(1)
-        for combo, key in ((self._input, "input_field"), (self._output, "output_field")):
-            if conn.get(key):
-                if conn[key] not in field_names:
-                    combo.addItem(conn[key])
-                combo.setCurrentText(conn[key])
-        self._dictionary = QComboBox()
-        from . import _get_macos_dict
-        backend = _get_macos_dict()
-        names = [name for name, short in backend.list_dictionaries()] if backend else []
-        saved_name = conn.get("dict_name") or ""
-        if saved_name and saved_name not in names:
-            names.append(saved_name)
-        for name in sorted(set(names)):
-            if self._dictionaries.get(name, {}).get("enabled", True) or name == saved_name:
-                self._dictionary.addItem(name, name)
-        if connection:
-            self._dictionary.setCurrentIndex(self._dictionary.findData(saved_name))
-        form.addRow("Input", self._input)
-        form.addRow("Dictionary", self._dictionary)
-        form.addRow("Output", self._output)
-        layout.addLayout(form)
-        defaults = self._format_defaults()
-        self.options = FormatOptions(self._dictionary.currentData() or "",
-                                     conn.get("profile") or defaults["profile"],
-                                     conn.get("parts", defaults["parts"]))
-        group = QGroupBox("Format")
-        QVBoxLayout(group).addWidget(self.options)
-        layout.addWidget(group)
-        self._dictionary.currentIndexChanged.connect(self._dictionary_changed)
-        preview_group = QGroupBox("Preview")
-        preview_layout = QVBoxLayout(preview_group)
-        row = QHBoxLayout()
-        self._word = QLineEdit()
-        self._word.setPlaceholderText("Test word")
-        self._word.returnPressed.connect(self._preview_word)
-        row.addWidget(self._word)
-        lookup = QPushButton("Look up")
-        lookup.clicked.connect(self._preview_word)
-        row.addWidget(lookup)
-        preview_layout.addLayout(row)
-        self._preview = QTextEdit()
-        self._preview.setReadOnly(True)
-        preview_layout.addWidget(self._preview)
-        layout.addWidget(preview_group)
-        buttons = QHBoxLayout()
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(self.reject)
-        save = QPushButton("Save")
-        save.clicked.connect(self._save)
-        buttons.addWidget(cancel)
-        buttons.addWidget(save)
-        layout.addLayout(buttons)
-
-    def _format_defaults(self):
-        from .packs import pack_for_dictionary
-        name = self._dictionary.currentData() or ""
-        pack = pack_for_dictionary(name)
-        settings = self._dictionaries.get(name, {})
-        from .profiles import available_profiles
-        profile_id = settings.get("profile", pack["profile"])
-        if profile_id not in available_profiles(name):
-            return {"profile": pack["profile"], "parts": pack["parts"]}
-        return {"profile": profile_id, "parts": settings.get("parts", pack["parts"])}
-
-    def _dictionary_changed(self):
-        defaults = self._format_defaults()
-        self.options.set_dictionary(self._dictionary.currentData() or "",
-                                    defaults["profile"], defaults["parts"])
-
-    def _preview_word(self):
-        from . import _get_macos_dict
-        from .lookup import lookup_macos
-        word = self._word.text().strip()
-        if not word:
-            return
-        backend = _get_macos_dict()
-        if not backend:
-            self._preview.setPlainText("macOS dictionaries are unavailable.")
-            return
-        try:
-            html = lookup_macos(word, backend, set(self.options.parts()),
-                                self._dictionary.currentData() or "",
-                                self.options.profile())
-            self._preview.setHtml(html or "No entry found.")
-        except Exception as error:
-            self._preview.setPlainText(f"Lookup failed: {error}")
-
-    def _save(self):
-        if self._dictionary.currentIndex() < 0:
-            showWarning("Enable a dictionary in Dictionary.app and reopen Settings.")
-            return
-        if self._input.currentText() not in self._field_names or self._output.currentText() not in self._field_names:
-            showWarning("Select input and output fields that exist in this note type.")
-            return
-        if self._input.currentText() == self._output.currentText():
-            showWarning("Choose different input and output fields.")
-            return
-        if not self.options.parts():
-            showWarning("Select at least one output part.")
-            return
-        self.accept()
-
-    def get_connection(self):
-        return {"dict_name": self._dictionary.currentData(),
-                "input_field": self._input.currentText(), "output_field": self._output.currentText(),
-                "profile": self.options.combo.currentData(), "parts": self.options.parts()}
+    def apply_to(self, settings):
+        for i in range(self.items.count()):
+            item = self.items.item(i)
+            name = item.data(Qt.ItemDataRole.UserRole)
+            enabled = item.checkState() == Qt.CheckState.Checked
+            if enabled != settings.get(name, {}).get("enabled", True):
+                settings.setdefault(name, {})["enabled"] = enabled
 
 
 class SettingsDialog(QDialog):
-    """
-    Dictionary selection and connections with curated output formats.
-    Each dictionary has format defaults; each route can override them.
-
-    Nothing touches the saved config until Save is clicked; both the
-    dictionary defaults and connections are edited in memory first.
-    """
+    """Stage edits to all note types and dictionary choices until Save."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -382,204 +190,170 @@ class SettingsDialog(QDialog):
         self._cfg = deepcopy(mw.addonManager.getConfig(self._addon_name) or {})
         self._active_model = None
         self._dictionaries = self._cfg.setdefault("dictionaries", {})
-        self._connections: List[dict] = []
-        self._setup_ui()
+        self._connections: list[dict] = []
+        self._catalog = available_dictionaries()
+        self.setWindowTitle("MMDL Settings")
+        self.resize(560, 472)
+        layout = dialog_layout(self)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Note type"))
+        self._model_combo = QComboBox()
+        fit_combo(self._model_combo)
+        models = sorted(mw.col.models.all_names_and_ids(), key=lambda m: m.name.casefold())
+        for model in models:
+            self._model_combo.addItem(model.name, model.id)
+        selected = self._model_combo.findData(self._cfg.get("last_note_type"))
+        if selected < 0:
+            types = self._cfg.get("note_types", {})
+            selected = next((i for i, m in enumerate(models)
+                             if types.get(m.name, {}).get("connections")), 0)
+        self._model_combo.setCurrentIndex(selected)
+        self._model_combo.currentIndexChanged.connect(self._on_model_changed)
+        row.addWidget(self._model_combo, 1)
+        layout.addLayout(row)
+        layout.addWidget(heading("Connections"))
+        self._add_connection_list(layout)
+        self._add_preferences(layout)
         self._on_model_changed()
 
-    def _setup_ui(self):
-        self.setWindowTitle("MMDL — Settings")
-        self.setMinimumSize(700, 680)
-        layout = QVBoxLayout(self)
-
-        gen_group = QGroupBox("General")
-        gen_layout = QVBoxLayout(gen_group)
-        self._cb_auto = QCheckBox("Auto-fill")
-        self._cb_auto.setChecked(bool(self._cfg.get("auto_generate", True)))
-        gen_layout.addWidget(self._cb_auto)
-        self._cb_overwrite = QCheckBox("Overwrite existing text")
-        self._cb_overwrite.setChecked(bool(self._cfg.get("overwrite_existing", False)))
-        gen_layout.addWidget(self._cb_overwrite)
-        layout.addWidget(gen_group)
-
-        tabs = QTabWidget()
-        layout.addWidget(tabs)
-        dictionary_page = QWidget()
-        dictionary_layout = QVBoxLayout(dictionary_page)
-        hint = QLabel("Curated presets offer individual parts. Other dictionaries use the whole entry.")
+    def _add_connection_list(self, layout):
+        self._table = two_line_list(self, "Connections")
+        self._table.itemActivated.connect(self._edit_connection)
+        self._table.currentRowChanged.connect(self._select)
+        layout.addWidget(self._table, 1)
+        self._empty = QWidget()
+        empty_layout = QVBoxLayout(self._empty)
+        empty_layout.addStretch()
+        title = heading("Choose where definitions go")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(title)
+        hint = QLabel("Connect a word field to an answer field using a dictionary.")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setWordWrap(True)
-        dictionary_layout.addWidget(hint)
-        self._dictionary_table = QTableWidget(0, 5)
-        self._dictionary_table.setHorizontalHeaderLabels(["Dictionary", "Language", "Preset", "Use", ""])
-        self._dictionary_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in (1, 2, 3, 4):
-            self._dictionary_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self._dictionary_table.verticalHeader().setVisible(False)
-        self._dictionary_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        dictionary_layout.addWidget(self._dictionary_table)
-        tabs.addTab(dictionary_page, "Dictionaries")
-        self._refresh_dictionaries()
-        connection_page = QWidget()
-        connection_layout = QVBoxLayout(connection_page)
-        tabs.addTab(connection_page, "Connections")
-        nt_row = QHBoxLayout()
-        nt_row.addWidget(QLabel("Note type"))
-        self._model_combo = QComboBox()
-        self._model_combo.setMinimumWidth(260)
-        self._model_combo.blockSignals(True)
-        for m in sorted(mw.col.models.all_names_and_ids(), key=lambda m: m.name):
-            self._model_combo.addItem(m.name, m.id)
-        self._model_combo.blockSignals(False)
-        self._model_combo.currentIndexChanged.connect(self._on_model_changed)
-        nt_row.addWidget(self._model_combo)
-        nt_row.addStretch()
-        connection_layout.addLayout(nt_row)
-
-        conn_group = QGroupBox("Connections")
-        conn_layout = QVBoxLayout(conn_group)
-
-        self._table = QTableWidget(0, 4)
-        self._table.setHorizontalHeaderLabels(["Dictionary", "Input", "Output", "Parts"])
-        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self._table.setAlternatingRowColors(True)
-        hdr = self._table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.doubleClicked.connect(self._edit_connection)
-        conn_layout.addWidget(self._table)
-
-        btn_bar = QHBoxLayout()
-        btn_add = QPushButton("Add…")
-        btn_add.clicked.connect(self._add_connection)
-        btn_bar.addWidget(btn_add)
+        empty_layout.addWidget(hint)
+        start = QPushButton("Add Connection…")
+        start.clicked.connect(self._language_setup)
+        empty_layout.addSpacing(8)
+        empty_layout.addWidget(start, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addStretch()
+        layout.addWidget(self._empty, 1)
+        actions = QHBoxLayout()
+        self._add = QPushButton("Add Connection…")
+        self._add.setAutoDefault(False)
+        self._add.clicked.connect(self._language_setup)
+        actions.addWidget(self._add)
+        actions.addStretch()
         self._btn_edit = QPushButton("Edit…")
         self._btn_edit.clicked.connect(self._edit_connection)
-        btn_bar.addWidget(self._btn_edit)
+        actions.addWidget(self._btn_edit)
         self._btn_remove = QPushButton("Remove")
         self._btn_remove.clicked.connect(self._remove_connection)
-        btn_bar.addWidget(self._btn_remove)
-        btn_bar.addStretch()
-        conn_layout.addLayout(btn_bar)
-        connection_layout.addWidget(conn_group)
+        actions.addWidget(self._btn_remove)
+        layout.addLayout(actions)
 
+    def _add_preferences(self, layout):
+        self._cb_auto = QCheckBox("Automatically fill definitions")
+        self._cb_auto.setChecked(bool(self._cfg.get("auto_generate", True)))
+        self._cb_overwrite = QCheckBox("Overwrite existing text")
+        self._cb_overwrite.setChecked(bool(self._cfg.get("overwrite_existing", False)))
+        layout.addWidget(self._cb_auto)
+        layout.addWidget(self._cb_overwrite)
         bottom = QHBoxLayout()
+        manage = QPushButton("Manage Dictionaries…")
+        manage.setAutoDefault(False)
+        manage.clicked.connect(self._manage)
+        bottom.addWidget(manage)
         bottom.addStretch()
-        btn_cancel = QPushButton("Cancel")
-        btn_cancel.clicked.connect(self.reject)
-        bottom.addWidget(btn_cancel)
-        btn_save = QPushButton("Save")
-        btn_save.setDefault(True)
-        btn_save.clicked.connect(self._save)
-        bottom.addWidget(btn_save)
+        dialog_buttons(self, bottom, "Save", self._save)
         layout.addLayout(bottom)
 
-    def _store_connections(self):
-        if self._active_model:
-            self._cfg.setdefault("note_types", {})[self._active_model] = {
-                "connections": list(self._connections)
-            }
-
-    def _refresh_dictionaries(self):
-        from . import _get_macos_dict
-        from .packs import pack_for_dictionary
-        backend = _get_macos_dict()
-        dictionaries = backend.list_dictionary_details() if backend else []
-        dictionaries.sort(key=lambda item: item["name"])
-        self._dictionary_table.setRowCount(len(dictionaries))
-        for row, dictionary in enumerate(dictionaries):
-            name = dictionary["name"]
-            settings = self._dictionaries.setdefault(name, {"enabled": True})
-            self._dictionary_table.setItem(row, 0, QTableWidgetItem(name))
-            self._dictionary_table.setItem(row, 1, QTableWidgetItem(dictionary["language"]))
-            curated = pack_for_dictionary(name)["profile"] != "whole_entry"
-            self._dictionary_table.setItem(row, 2, QTableWidgetItem("Curated" if curated else "Whole entry"))
-            enabled = QCheckBox()
-            enabled.setToolTip("Use in MMDL")
-            enabled.setChecked(settings.get("enabled", True))
-            enabled.toggled.connect(lambda checked, name=name: self._set_dictionary_enabled(name, checked))
-            self._dictionary_table.setCellWidget(row, 3, enabled)
-            configure = QPushButton("Format…")
-            configure.setEnabled(curated)
-            configure.clicked.connect(lambda checked=False, name=name: self._configure_dictionary(name))
-            self._dictionary_table.setCellWidget(row, 4, configure)
-
-    def _set_dictionary_enabled(self, name, enabled):
-        self._dictionaries[name]["enabled"] = enabled
-
-    def _configure_dictionary(self, name):
-        settings = self._dictionaries[name]
-        dialog = DictionaryFormatDialog(self, name, settings)
+    def _manage(self):
+        dialog = DictionaryManager(self, self._catalog, self._dictionaries)
         if dialog.exec():
-            settings["profile"] = dialog.options.combo.currentData()
-            settings["parts"] = dialog.options.parts()
+            dialog.apply_to(self._dictionaries)
+            self._refresh_table(self._table.currentRow())
 
-    def _field_names(self) -> List[str]:
+    def _select(self, row):
+        self._btn_edit.setEnabled(row >= 0)
+        self._btn_remove.setEnabled(row >= 0)
+
+    def _store_connections(self):
+        # Qt already shows the new model when it sends the change signal.
+        # Stage the edits under the previous name until the user clicks Save.
+        if self._active_model:
+            model = self._cfg.setdefault("note_types", {}).setdefault(self._active_model, {})
+            model["connections"] = list(self._connections)
+
+    def _field_names(self):
         model_id = self._model_combo.currentData()
-        if not model_id:
-            return []
-        model = mw.col.models.get(model_id)
+        model = mw.col.models.get(model_id) if model_id else None
         return [f["name"] for f in model["flds"]] if model else []
 
     def _on_model_changed(self):
         self._store_connections()
-        model_name = self._model_combo.currentText()
-        note_types = self._cfg.get("note_types", {})
-        if model_name in note_types:
-            self._connections = list(note_types[model_name].get("connections", []))
-        else:
-            self._connections = []
-        self._active_model = model_name
+        self._active_model = self._model_combo.currentText()
+        model = self._cfg.get("note_types", {}).get(self._active_model, {})
+        self._connections = list(model.get("connections", []))
         self._refresh_table()
 
-    def _refresh_table(self):
-        _SHORT = {"pos": "POS", "definitions": "Def", "examples": "Ex",
-                  "pinyin": "PY", "bopomofo": "BPF", "usage_notes": "Usage"}
-        self._table.setRowCount(0)
+    def _refresh_table(self, selected=-1):
+        self._table.clear()
+        names = {item["name"] for item in self._catalog}
         for conn in self._connections:
-            row = self._table.rowCount()
-            self._table.insertRow(row)
-            source_text = conn.get("dict_name") or "All active"
-            parts_text = ", ".join(_SHORT.get(p, p) for p in conn.get("parts", []))
-            for col, text in enumerate([source_text, conn.get("input_field", ""),
-                                        conn.get("output_field", ""), parts_text]):
-                self._table.setItem(row, col, QTableWidgetItem(text))
+            title = f'{conn.get("input_field", "")} → {conn.get("output_field", "")}'
+            name = conn.get("dict_name") or ""
+            if name not in names:
+                name = "Dictionary unavailable"
+            elif not self._dictionaries.get(name, {}).get("enabled", True):
+                name = "Disabled · " + name
+            item = QListWidgetItem(title + "\n" + name)
+            item.setToolTip(item.text())
+            self._table.addItem(item)
+        populated = bool(self._connections)
+        self._table.setVisible(populated)
+        self._empty.setVisible(not populated)
+        for button in (self._add, self._btn_edit, self._btn_remove):
+            button.setVisible(populated)
+        self._table.setCurrentRow(selected)
+        self._select(selected)
 
-    def _add_connection(self):
-        field_names = self._field_names()
-        if not field_names:
-            showWarning("This note type has no fields.")
+    def _language_setup(self):
+        fields = self._field_names()
+        if len(fields) < 2:
+            showWarning("Choose a note type with separate word and answer fields.")
             return
-        dlg = ConnectionEditDialog(self, field_names,
-                                   dictionaries=self._dictionaries)
-        if dlg.exec():
-            self._connections.append(dlg.get_connection())
-            self._refresh_table()
+        if not any(self._dictionaries.get(d["name"], {}).get("enabled", True) for d in self._catalog):
+            showWarning("Enable a dictionary in Manage Dictionaries or download one in Dictionary.app.")
+            return
+        choices = language_choices(self._catalog, self._dictionaries)
+        occupied = {c.get("output_field") for c in self._connections}
+        dialog = LanguageSetupDialog(self, fields, self._dictionaries, choices, occupied)
+        if dialog.exec():
+            self._connections.append(dialog.get_connection())
+            self._refresh_table(len(self._connections)-1)
 
     def _edit_connection(self):
         row = self._table.currentRow()
-        if row < 0 or row >= len(self._connections):
+        if row < 0:
             return
+        occupied = {c.get("output_field") for i, c in enumerate(self._connections) if i != row}
         dlg = ConnectionEditDialog(self, self._field_names(), self._connections[row],
-                                   dictionaries=self._dictionaries)
+                                   dictionaries=self._dictionaries, occupied=occupied)
         if dlg.exec():
             self._connections[row] = dlg.get_connection()
-            self._refresh_table()
+            self._refresh_table(row)
 
     def _remove_connection(self):
         row = self._table.currentRow()
-        if 0 <= row < len(self._connections):
+        if row >= 0:
             self._connections.pop(row)
-            self._refresh_table()
+            self._refresh_table(min(row, len(self._connections)-1))
 
     def _save(self):
-        cfg = dict(self._cfg)
-        cfg["auto_generate"] = self._cb_auto.isChecked()
-        cfg["overwrite_existing"] = self._cb_overwrite.isChecked()
         self._store_connections()
-        cfg["note_types"] = self._cfg.get("note_types", {})
-        cfg["dictionaries"] = self._dictionaries
-        mw.addonManager.writeConfig(self._addon_name, cfg)
+        self._cfg["last_note_type"] = self._model_combo.currentData()
+        self._cfg["auto_generate"] = self._cb_auto.isChecked()
+        self._cfg["overwrite_existing"] = self._cb_overwrite.isChecked()
+        mw.addonManager.writeConfig(self._addon_name, self._cfg)
         tooltip("Settings saved.", period=1200)
         self.accept()

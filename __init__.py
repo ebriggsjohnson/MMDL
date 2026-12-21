@@ -11,7 +11,7 @@ from aqt.utils import showInfo
 
 _logger = logging.getLogger("mmdl")
 
-# Registry of available dictionary backends
+# The editor and preview share one client on the UI thread.
 _macos_dict = None
 
 
@@ -19,11 +19,11 @@ def _get_macos_dict():
     """Get or create the macOS DictionaryServices instance."""
     global _macos_dict
     if _macos_dict is None:
+        from .dict_lookup import DictionaryServicesError, MacOSDictionary
         try:
-            from .dict_lookup import MacOSDictionary
             _macos_dict = MacOSDictionary()
-        except Exception:
-            pass  # Not on macOS or framework unavailable
+        except DictionaryServicesError as error:
+            _logger.debug("DictionaryServices unavailable: %s", error)
     return _macos_dict
 
 
@@ -44,11 +44,12 @@ def _on_list_dictionaries():
 
     macos_d = _get_macos_dict()
     if macos_d:
-        dicts = macos_d.list_dictionaries()
+        from .dictionary_metadata import dictionary_catalog
+        dicts = dictionary_catalog(macos_d.list_dictionary_details())
         if dicts:
             lines.append("Downloaded macOS Dictionaries:")
-            for name, short in sorted(dicts):
-                lines.append(f"  {name} ({short})")
+            for item in dicts:
+                lines.append("  " + item["name"])
         else:
             lines.append("No downloaded dictionaries found, or macOS dictionary discovery is unavailable.")
     else:

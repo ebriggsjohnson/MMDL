@@ -34,7 +34,7 @@ handful of functions, declared by hand below.
 import ctypes
 import ctypes.util
 import platform
-import re
+import weakref
 from typing import Optional, List, Tuple
 
 
@@ -59,7 +59,8 @@ class MacOSDictionary:
                 "This add-on requires macOS (DictionaryServices framework)."
             )
         self._load_frameworks()
-        self._dict_cache = {}  # name -> dict_ref cache
+        self._dict_cache = {}
+        self._partial = False
         self._selected_dict_name: Optional[str] = None  # user's chosen dictionary
 
     def _load_frameworks(self):
@@ -112,6 +113,9 @@ class MacOSDictionary:
             ctypes.c_void_p,
             self._cf_index,
         ]
+
+        self._cf.CFRetain.argtypes = [ctypes.c_void_p]
+        self._cf.CFRetain.restype = ctypes.c_void_p
 
         # --- DictionaryServices (public API) ---
         self._cs.DCSCopyTextDefinition.restype = ctypes.c_void_p
@@ -172,7 +176,7 @@ class MacOSDictionary:
             None, encoded, self._kCFStringEncodingUTF8
         )
         if not cf_str:
-            raise DictionaryServicesError(f"Failed to create CFString for: {text}")
+            raise DictionaryServicesError("Could not convert the lookup text to a macOS string")
         return cf_str
 
     def _cfstring_to_python(self, cf_str: ctypes.c_void_p) -> Optional[str]:
@@ -210,9 +214,9 @@ class MacOSDictionary:
         """Check the bundle URL, not just its presence in Apple's catalogue."""
         if not self._has_dictionary_urls:
             return None
-        try:
+        if __package__:
             from .dictionary_metadata import read_dictionary_metadata
-        except ImportError:  # standalone CLI
+        else:  # standalone CLI
             from dictionary_metadata import read_dictionary_metadata
         url = self._cs.DCSDictionaryGetURL(dict_ref)  # borrowed reference
         if not url:
@@ -256,54 +260,53 @@ class MacOSDictionary:
         """Names of downloaded dictionaries; retained for existing callers."""
         return [(item["name"], item["short_name"]) for item in self.list_dictionary_details()]
 
-    def _get_dict_ref_by_name(self, name_substring: str) -> Optional[ctypes.c_void_p]:
+    def _get_dict_ref_by_name(self, name_substring: str, *, partial=False) -> Optional[ctypes.c_void_p]:
         """
-        Find a specific dictionary by (partial) name match.
+        Saved connections require an exact name. Only the CLI opts into partial matches.
         Returns the DCSDictionaryRef or None.
         """
         if not self._has_private_api:
             return None
 
         # Check cache first
-        if name_substring in self._dict_cache:
-            return self._dict_cache[name_substring]
+        cache_key = (name_substring, partial)
+        if cache_key in self._dict_cache:
+            return self._dict_cache[cache_key]
 
         dicts_collection = self._cs.DCSCopyAvailableDictionaries()
         if not dicts_collection:
             return None
 
-        found = None
-        # NOTE: we intentionally do NOT release dicts_collection here because
-        # the dict_ref pointers inside it become invalid after release.
-        # This is a small intentional leak to keep cached refs alive.
-        for dict_ref in self._cf_collection_to_list(dicts_collection):
-            if not dict_ref:
-                continue
-            name_ref = self._cs.DCSDictionaryGetName(dict_ref)
-            name = self._cfstring_to_python(name_ref) or ""
-            if name_substring in name:
-                found = dict_ref
-                self._dict_cache[name_substring] = found
-                break
-
-        return found
+        try:
+            matches = []
+            for ref in self._cf_collection_to_list(dicts_collection):
+                if not ref:
+                    continue
+                name = self._cfstring_to_python(self._cs.DCSDictionaryGetName(ref)) or ""
+                if name == name_substring:
+                    matches = [ref]
+                    break
+                if partial and name_substring in name:
+                    matches.append(ref)
+            if len(matches) != 1:
+                return None
+            # Keep only this borrowed reference alive for the client lifetime.
+            found = matches[0]
+            self._cf.CFRetain(found)
+            weakref.finalize(self, self._cf.CFRelease, found)
+            self._dict_cache[cache_key] = found
+            return found
+        finally:
+            self._cf.CFRelease(dicts_collection)
 
     # ------------------------------------------------------------------
     # Dictionary selection
     # ------------------------------------------------------------------
 
-    def select_dictionary(self, name_substring: Optional[str]):
-        """
-        Select a specific dictionary by partial name match.
-
-        Pass None to use all active dictionaries (default behavior).
-
-        Examples:
-            d.select_dictionary("现代汉语规范词典")
-            d.select_dictionary("Oxford")
-            d.select_dictionary(None)  # use all
-        """
-        self._selected_dict_name = name_substring
+    def select_dictionary(self, name: Optional[str], *, partial=False):
+        """Select an exact dictionary name, or None for all active sources."""
+        self._selected_dict_name = name
+        self._partial = partial
 
     def get_selected_dictionary(self) -> Optional[str]:
         """Return the currently selected dictionary name filter, or None for all."""
@@ -353,7 +356,7 @@ class MacOSDictionary:
         The public API docs say the first param is "reserved", but in
         practice passing a DCSDictionaryRef works to scope the search.
         """
-        dict_ref = self._get_dict_ref_by_name(dict_name)
+        dict_ref = self._get_dict_ref_by_name(dict_name, partial=self._partial)
         if not dict_ref:
             return None
 

@@ -7,19 +7,41 @@ ROOT = Path(__file__).resolve().parent
 RUNTIME_FILES = (
     "__init__.py",
     "editor.py",
+    "fill.py",
     "gui.py",
+    "connection_dialog.py",
+    "widgets.py",
     "lookup.py",
     "profiles.py",
     "packs.py",
     "entry_parser.py",
     "formatter.py",
+    "formatted_entry.py",
     "dict_lookup.py",
     "dictionary_metadata.py",
+    "dictionary_body.py",
+    "dictionary_keys.py",
+    "dictionary_sources.py",
+    "dictionary_thai.py",
+    "dictionary_senses.py",
+    "structured.py",
+    "structured_lookup.py",
     "convert.py",
     "config.json",
     "config.md",
     "manifest.json",
+    "LICENSE",
     "THIRD_PARTY.md",
+    "vendor/opencc/__init__.py",
+    "vendor/opencc/opencc.py",
+    "vendor/opencc/LICENSE.txt",
+    "vendor/opencc/NOTICE.txt",
+    "vendor/opencc/config/s2t.json",
+    "vendor/opencc/config/t2s.json",
+    "vendor/opencc/dictionary/STCharacters.txt",
+    "vendor/opencc/dictionary/STPhrases.txt",
+    "vendor/opencc/dictionary/TSCharacters.txt",
+    "vendor/opencc/dictionary/TSPhrases.txt",
 )
 
 
@@ -29,9 +51,6 @@ def build_package(output):
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in RUNTIME_FILES:
             archive.write(ROOT / name, name)
-        for path in sorted((ROOT / "vendor").rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc" and path.name != ".DS_Store":
-                archive.write(path, path.relative_to(ROOT))
     return output
 
 

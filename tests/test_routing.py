@@ -16,9 +16,13 @@ editor = importlib.import_module("routing_core.editor")
 profiles = importlib.import_module("routing_core.profiles")
 formatter = importlib.import_module("routing_core.formatter")
 
-def test_explicit_empty_routes_never_trigger_field_guessing(monkeypatch):
-    monkeypatch.setattr(editor, "_cfg", lambda: {"note_types": {"Vocabulary": {"connections": []}}})
-    assert editor._get_connections("Vocabulary") == []
+fill = importlib.import_module("routing_core.fill")
+
+
+def test_explicit_empty_routes_never_trigger_field_guessing():
+    config = {"note_types": {"Vocabulary": {"connections": []}}}
+    assert fill.connections_for(config, "Vocabulary") == []
+    assert fill.connections_for(config, "Other") == []
 
 
 def test_unknown_dictionary_preserves_text_and_escapes_html():
@@ -47,14 +51,14 @@ def test_empty_parts_produce_no_markup():
 
 
 def test_core_hook_preserves_previous_addon_changes(monkeypatch):
-    monkeypatch.setattr(editor, "is_auto_enabled", lambda: False)
+    monkeypatch.setattr(editor, "_cfg", lambda: {"auto_generate": False})
     assert editor.on_editor_did_unfocus_field(True, None, 0) is True
     assert editor.on_editor_did_unfocus_field(False, None, 0) is False
 
 
 def test_only_matching_curated_presets_are_available():
-    assert list(profiles.available_profiles("Unknown")) == ["whole_entry"]
-    assert list(profiles.available_profiles("现代汉语规范词典")) == ["xiandai_hanyu_sample", "whole_entry"]
+    assert list(profiles.available_profiles("Unknown")) == ["whole_entry", "formatted", "compact"]
+    assert list(profiles.available_profiles("现代汉语规范词典")) == ["xiandai_hanyu_sample", "whole_entry", "formatted", "compact"]
 
 
 def test_disabled_or_unnamed_dictionary_never_runs():
@@ -63,3 +67,100 @@ def test_disabled_or_unnamed_dictionary_never_runs():
     cfg = {"dictionaries": {"Test": {"enabled": False}}}
     assert lookup.run_connection({"dict_name": "Test"}, "word", backend, cfg) == ""
     backend.lookup.assert_not_called()
+
+
+def test_noad_respelling_is_optional_and_does_not_fill_uncertain_values():
+    name = "New Oxford American Dictionary"
+    assert list(profiles.available_profiles(name)) == ["whole_entry", "formatted", "compact", "noad_respelling"]
+    assert profiles.profile_parts(profiles.NOAD_RESPELLING) == ["pronunciation"]
+    backend = Mock()
+    for row in json.loads((ROOT / "tests/fixtures/noad.json").read_text())["entries"]:
+        backend.lookup.return_value = row["raw"]
+        conn = {"dict_name": name, "parts": ["pronunciation"], "profile": "noad_respelling"}
+        result = lookup.run_connection(conn, row["word"], backend)
+        if row["expected"]:
+            assert 'class="pronunciation"' in result and row["expected"] in result
+            assert "synthetic" not in result
+        else:
+            assert result == ""
+        assert escape(row["raw"]) in lookup.run_connection({"dict_name": name}, row["word"], backend)
+
+
+def test_formatted_connection_is_automatic_and_does_not_need_xml():
+    backend = Mock()
+    backend.lookup.return_value = "sample noun ① short ▸ one example"
+    result = lookup.run_connection({"dict_name": "Any dictionary", "profile": "formatted",
+                                    "parts": ["definitions"]}, "sample", backend)
+    assert 'class="mmdl-entry"' in result and "one example" in result
+    backend.lookup.assert_called_once_with("sample")
+    backend.list_dictionary_details.assert_not_called()
+
+
+def test_compact_connection_keeps_the_remaining_text():
+    backend = Mock()
+    backend.lookup.return_value = "sample noun specimen ▸ a sample"
+    result = lookup.run_connection({"dict_name": "Any dictionary", "profile": "compact"}, "sample", backend)
+    assert "specimen" in result.split("<details>")[0]
+    assert "a sample" in result.split("<details>")[1]
+
+
+def test_field_word_decodes_entities_after_stripping_editor_markup():
+    assert lookup.field_word(" <b>A</b> &amp; &lt;B&gt;&nbsp;") == "A & <B>"
+    assert lookup.field_word("<br>") == ""
+
+
+def test_fill_checks_both_fields_and_protects_media_before_lookup():
+    backend = Mock()
+    note = {"Front": "sample", "Back": '<img src="mine.png">'}
+    for source, target in [
+        ("Front", "Front"), ("Missing", "Back"), ("Front", "Missing"), ("Front", "Back")
+    ]:
+        conn = dict(input_field=source, output_field=target, dict_name="Demo")
+        assert not fill.fill_connection(note, conn, backend, {}, overwrite=False)
+    backend.lookup.assert_not_called()
+    assert note["Back"] == '<img src="mine.png">'
+
+
+def test_overwrite_never_clears_an_answer_or_reports_a_noop():
+    backend = Mock()
+    conn = dict(input_field="Front", output_field="Back", dict_name="Demo")
+    note = {"Front": "word", "Back": "kept"}
+    backend.lookup.side_effect = [None, "new", "new"]
+    assert not fill.fill_connection(note, conn, backend, {}, overwrite=True)
+    assert note["Back"] == "kept"
+    assert fill.fill_connection(note, conn, backend, {}, overwrite=True)
+    assert note["Back"] == '<span class="def">new</span>'
+    assert not fill.fill_connection(note, conn, backend, {}, overwrite=True)
+
+
+def test_editor_runs_all_matching_connections_even_if_prior_hook_changed_note(monkeypatch):
+    class Note(dict):
+        def note_type(self):
+            return {"name": "Basic", "flds": [{"name": k} for k in self]}
+
+    note = Note(Front="hello", Back="", Extra="")
+    routes = [dict(input_field="Front", output_field=name, dict_name="Demo")
+              for name in ("Back", "Extra")]
+    config = {"note_types": {"Basic": {"connections": routes}}}
+    read_config = Mock(return_value=config)
+    monkeypatch.setattr(editor, "_cfg", read_config)
+    backend = Mock()
+    backend.lookup.side_effect = ["one", "two"]
+    monkeypatch.setattr(package, "_get_macos_dict", lambda: backend, raising=False)
+    assert editor.on_editor_did_unfocus_field(True, note, 0)
+    assert "one" in note["Back"] and "two" in note["Extra"]
+    read_config.assert_called_once_with()
+
+
+def test_cli_converts_then_retries_the_original_spelling(monkeypatch, capsys):
+    import cli
+    from unittest.mock import call
+
+    backend = Mock()
+    backend.lookup.side_effect = [None, "學習 xuéxí 动 示例。"]
+    monkeypatch.setattr("dict_lookup.MacOSDictionary", lambda: backend)
+    monkeypatch.setattr(sys, "argv", ["cli.py", "--dict", "现代汉语规范词典", "學習"])
+    cli.main()
+    backend.select_dictionary.assert_called_once_with("现代汉语规范词典", partial=True)
+    assert backend.lookup.call_args_list == [call("学习"), call("學習")]
+    assert "示例" in capsys.readouterr().out

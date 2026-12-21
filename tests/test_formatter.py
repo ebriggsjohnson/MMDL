@@ -1,28 +1,7 @@
-"""
-Tests for formatter.py — the most parsing-heavy module.
+"""Check how selected dictionary parts appear in Anki fields."""
 
-Run from the project root:
-    pytest tests/
-"""
+from formatter import format_macos_entry
 
-import importlib.util
-import os
-
-# Load formatter.py directly by path — avoids triggering the project's __init__.py
-# (which imports aqt and requires a running Anki instance).
-_here = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location(
-    "formatter", os.path.join(_here, "..", "formatter.py")
-)
-_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
-
-format_macos_entry = _mod.format_macos_entry
-
-
-# ------------------------------------------------------------------ #
-#  macOS formatter                                                     #
-# ------------------------------------------------------------------ #
 
 class TestFormatMacosEntry:
     def test_empty_raw_returns_empty(self):
@@ -96,3 +75,14 @@ class TestFormatMacosEntry:
         # headword "被" should appear inside content, not as a spurious header
         assert result.count("被") >= 1  # at least in examples
         assert "[介]" in result
+
+
+def test_filtered_fields_retain_source_numbers():
+    raw = "小词 xiǎocí ①名 甲义。 ②乙义。小词在这里。 ③动 丙义。"
+    examples = format_macos_entry("小词", raw, {"examples"})
+    assert '<li value="2">' in examples and "小词在这里" in examples
+    assert "乙义" not in examples
+    labels = format_macos_entry("小词", raw, {"pos"})
+    assert "<li>" in labels and '<li value="3">' in labels
+    assert "甲义" not in labels
+    assert format_macos_entry("小词", raw, {"usage_notes"}) == ""

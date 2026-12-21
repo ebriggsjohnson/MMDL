@@ -1,83 +1,45 @@
-"""
-Turn parsed dictionary entries into clean HTML for Anki note fields.
+"""Render selected parts or a complete entry as HTML.
 
-This is the last step of the macOS-dictionary pipeline (see entry_parser.py
-for the overview). By the time text reaches this file it is already
-structured — a ParsedEntry with pronunciation, senses, and sections. This
-module only decides which parts the user asked for and wraps them in HTML.
-
-Why inline styles instead of CSS classes? Anki card styling lives in each
-user's note templates, which we don't control. Inline styles guarantee the
-entries look consistent no matter what template they land in. The colors
-are deliberately muted (grays + one accent blue for POS) so they blend in.
-
+Use inline styles so installation never needs to edit a user's card templates.
+Dictionary text is data. Escape it before inserting it into markup.
 """
 
 from html import escape
 from typing import List, Set
+from unicodedata import numeric
 
-# This file is imported two different ways:
-#   - inside Anki, as part of the add-on package → relative imports work
-#   - standalone, by cli.py and the tests (which load it by file path)
-#     → there is no package, so fall back to plain imports after making
-#     sure this file's directory is on the import path
-try:
+if __package__:
     from .entry_parser import ParsedEntry, parse_entry
     from .profiles import CHINESE_SAMPLE
-except ImportError:
-    import os
-    import sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+else:
     from entry_parser import ParsedEntry, parse_entry
     from profiles import CHINESE_SAMPLE
 
 
-# ------------------------------------------------------------------ #
-#  macOS dictionaries (profile-driven)                                 #
-# ------------------------------------------------------------------ #
-
-def render_entry(entry: ParsedEntry, parts: Set[str], profile: dict) -> str:
-    """
-    Render a ParsedEntry as HTML, including only the parts the user picked.
-
-    Args:
-        entry:   what entry_parser.parse_entry produced
-        parts:   set of part names to include, e.g. {"pos", "definitions"}
-                 (the valid names for a profile come from
-                 profiles.profile_parts)
-        profile: the profile that parsed this entry — needed here to know
-                 what the pronunciation part is called and how to label
-                 the extra sections
-
-    Returns an HTML string, or "" if nothing matched.
-    """
-    if not parts:
-        return ""
-    html: List[str] = []
-
-    # Pronunciation. Its part *name* comes from the profile ("pinyin" for
-    # the Chinese preset), and the
-    # name doubles as the CSS class so note templates can target it.
-    pron_part = profile.get("pronunciation_part", "pronunciation")
-    if pron_part in parts and entry.pronunciation:
-        html.append(
-            f'<span class="{escape(pron_part)}" style="color:#888; font-style:italic;">'
-            f'{escape(entry.pronunciation)}</span>'
-        )
-
+def _render_senses(senses, parts, lettered=False):
+    html = []
+    children = {i: _render_senses(s.subsenses, parts, True)
+                for i, s in enumerate(senses, 1) if getattr(s, "subsenses", None)}
     # The senses. A single sense is rendered bare; multiple senses become a
     # numbered <ol> list.
-    visible_senses = [sense for sense in entry.senses
+    visible_senses = [(i, sense) for i, sense in enumerate(senses, 1)
                       if ("pos" in parts and sense.pos)
                       or ("definitions" in parts and sense.definition)
-                      or ("examples" in parts and sense.examples)]
+                      or ("examples" in parts and sense.examples)
+                      or children.get(i)]
     if visible_senses:
-        use_list = len(visible_senses) > 1
+        use_list = lettered or len(senses) > 1
         if use_list:
-            html.append('<ol style="margin:0.3em 0; padding-left:1.5em;">')
-        for sense in visible_senses:
+            kind = ' type="a"' if lettered else ""
+            html.append(f'<ol{kind} style="margin:0.3em 0; padding-left:1.5em;">')
+        next_number = 1
+        for position, sense in visible_senses:
             if use_list:
-                html.append("<li>")
+                # Filtering out a sense must not renumber later examples or labels.
+                marker = sense.number
+                number = int(numeric(marker)) if len(marker) == 1 and "①" <= marker <= "⑳" else position
+                html.append("<li>" if number == next_number else f'<li value="{number}">')
+                next_number = number + 1
 
             if "pos" in parts and sense.pos:
                 html.append(
@@ -98,10 +60,53 @@ def render_entry(entry: ParsedEntry, parts: Set[str], profile: dict) -> str:
                     f'font-size:0.9em; color:#555;">{ex_html}</div>'
                 )
 
+            if children.get(position):
+                html.extend(children[position])
             if use_list:
                 html.append("</li>")
         if use_list:
             html.append("</ol>")
+
+    return html
+
+
+def render_entry(entry: ParsedEntry, parts: Set[str], profile: dict) -> str:
+    """
+    Render a ParsedEntry as HTML, including only the parts the user picked.
+
+    Args:
+        entry:   what entry_parser.parse_entry produced
+        parts:   set of part names to include, e.g. {"pos", "definitions"}
+                 (the valid names for a profile come from
+                 profiles.profile_parts)
+        profile: the profile that parsed this entry — needed here to know
+                 what the pronunciation part is called and how to label
+                 the extra sections
+
+    Returns an HTML string, or "" if nothing matched.
+    """
+    if not parts:
+        return ""
+    html: List[str] = []
+
+    # Use the profile's part name as the CSS class so templates can target it.
+    pron_part = profile.get("pronunciation_part", "pronunciation")
+    if pron_part in parts and entry.pronunciation:
+        html.append(
+            f'<span class="{escape(pron_part)}" style="color:#888; font-style:italic;">'
+            f'{escape(entry.pronunciation)}</span>'
+        )
+
+    html.extend(_render_senses(entry.senses, parts))
+    if "variants" in parts and profile.get("chinese_fields"):
+        for i, sense in enumerate(entry.senses, 1):
+            alternative = entry.sections.get("alternate_after_" + str(i))
+            if alternative:
+                html.append(f'<div class="variants">{escape(sense.number + alternative)}</div>')
+    for part, label in profile.get("chinese_fields", {}).items():
+        if part in parts and entry.sections.get(part):
+            value = escape(entry.sections[part])
+            html.append(f'<div class="{escape(part)}">{escape(label)}：{value}</div>')
 
     # Extra sections (usage notes, etymology, …). We walk the profile's
     # section rules — not entry.sections directly — to keep the profile's
@@ -140,5 +145,11 @@ def format_macos_entry(headword: str, raw_text: str, parts: Set[str],
         return ""
     if profile is None:
         profile = CHINESE_SAMPLE
+    if profile.get("formatted"):
+        if __package__:
+            from .formatted_entry import formatted_entry
+        else:
+            from formatted_entry import formatted_entry
+        return formatted_entry(headword, raw_text, compact=profile.get("compact", False)) if parts else ""
     entry = parse_entry(headword, raw_text, profile)
     return render_entry(entry, parts, profile)

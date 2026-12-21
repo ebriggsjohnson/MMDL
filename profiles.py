@@ -7,6 +7,11 @@ samples before shipping a new recipe. Users only select output parts.
 
 from typing import Dict, List, Optional
 
+if __package__:
+    from .packs import pack_for_dictionary
+else:
+    from packs import pack_for_dictionary
+
 
 # ------------------------------------------------------------------ #
 #  Built-in profiles                                                   #
@@ -31,9 +36,10 @@ CHINESE_SAMPLE = {
     "pronunciation_part": "pinyin",
     "sense_style": "circled",
     "pos_labels": ["名", "动", "形", "副", "介", "连", "助", "叹",
-                   "拟声", "数", "量", "代"],
+                   "区别", "拟声", "数", "量", "代"],
     "example_style": "pipe_separated",
     "sections": {"用法说明": "usage_notes"},
+    "chinese_fields": {"variants": "异体", "register": "语体", "cross_reference": "参见"},
 }
 
 # Safe fallback: keep every character instead of guessing the structure.
@@ -49,11 +55,25 @@ WHOLE_ENTRY = {
     "sections": {},
 }
 
+NOAD_RESPELLING = {
+    "name": "Pronunciation only (respelling)",
+    "builtin": True,
+    "curated": True,
+    "input_conversion": "none",
+    "pronunciation_style": "noad_respelling",
+}
+
+FORMATTED = dict(WHOLE_ENTRY, name="Formatted entry", formatted=True)
+COMPACT = dict(FORMATTED, name="Compact entry", compact=True)
+
 # Profile ids are the keys used in config.json and in each connection's
 # "profile" entry. Keep them stable — renaming one would break saved configs.
 BUILTIN_PROFILES: Dict[str, dict] = {
     "xiandai_hanyu_sample": CHINESE_SAMPLE,
+    "noad_respelling": NOAD_RESPELLING,
     "whole_entry": WHOLE_ENTRY,
+    "formatted": FORMATTED,
+    "compact": COMPACT,
 }
 
 
@@ -68,10 +88,6 @@ def get_profile(profile_id: Optional[str]) -> dict:
 
 def default_profile_id_for_dict(dict_name: Optional[str]) -> str:
     """Only exact dictionary matches get a curated parsing recipe."""
-    try:
-        from .packs import pack_for_dictionary
-    except ImportError:  # standalone CLI and parser tests
-        from packs import pack_for_dictionary
     return pack_for_dictionary(dict_name or "")["profile"]
 
 
@@ -84,6 +100,8 @@ def profile_parts(profile: dict) -> List[str]:
     List the part names this profile can extract, in display order.
     These become the checkboxes in the connection dialog.
     """
+    if profile.get("pronunciation_style") == "noad_respelling":
+        return ["pronunciation"]
     parts: List[str] = []
     if profile.get("pronunciation_style", "none") != "none":
         parts.append(profile.get("pronunciation_part", "pronunciation"))
@@ -95,6 +113,7 @@ def profile_parts(profile: dict) -> List[str]:
     for part_name in (profile.get("sections") or {}).values():
         if part_name not in parts:
             parts.append(part_name)
+    parts.extend(profile.get("chinese_fields", {}))
     return parts
 
 
@@ -112,15 +131,39 @@ def part_label(part: str) -> str:
         "definitions": "Definitions",
         "examples": "Examples",
         "usage_notes": "Usage notes (用法说明)",
+        "variants": "Variant spellings",
+        "register": "Register",
+        "cross_reference": "References",
     }
     return known.get(part, part.replace("_", " ").capitalize())
 
 
 def available_profiles(dictionary_name):
-    """Offer only the matching curated preset and whole entry."""
+    """Offer complete-entry styles and any matching curated presets."""
     profile_id = default_profile_id_for_dict(dictionary_name)
     choices = {}
     if profile_id != "whole_entry":
         choices[profile_id] = get_profile(profile_id)
     choices["whole_entry"] = WHOLE_ENTRY
+    choices["formatted"] = FORMATTED
+    choices["compact"] = COMPACT
+    for extra in pack_for_dictionary(dictionary_name).get("optional_profiles", []):
+        choices[extra] = get_profile(extra)
+    return choices
+
+
+def connection_profiles(dictionary_name):
+    """XML fields require per-connection direction and are never a default."""
+    if __package__:
+        from .dictionary_sources import SOURCES, supports
+        from .structured import PARTS
+    else:
+        from dictionary_sources import SOURCES, supports
+        from structured import PARTS
+    choices = available_profiles(dictionary_name)
+    if dictionary_name in SOURCES:
+        bundle, _, sides = SOURCES[dictionary_name]
+        fields = {k:v for k, v in PARTS.items() if supports(bundle, k)}
+        choices["structured"] = dict(name="Dictionary fields (experimental)",
+                                     fields=fields, directions=sides)
     return choices
